@@ -152,6 +152,11 @@ model Plan {
   // 소속 애플리케이션(전달 표면). 미분류는 null.
   applicationId String?
   application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  // 이슈 재동기화 필요 신호. 연결된 이슈가 있는 기획의 제목·본문이 바뀌면 서버가 켠다
+  // (확정을 되돌렸다가 다시 고치는 경우 포함). /ib-sync가 이슈를 맞춘 뒤 mark_plan_synced로 끈다.
+  // 막는 장치가 아니라 신호다 — 진행 중 이슈는 그대로 둔다.
+  needsSync  Boolean  @default(false)
+  syncReason String?  @db.VarChar(300)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

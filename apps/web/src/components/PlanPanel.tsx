@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Plan, PlanVersion, PlanStatus } from '@issue-board/shared';
 import { PLAN_STATUS } from '@issue-board/shared';
-import { api } from '../api/client';
+import { api, writeErrorMessage } from '../api/client';
 import { Markdown } from './Markdown';
 import { Select } from './Select';
 
@@ -53,12 +53,15 @@ export function PlanPanel({
   onOpen,
   onClose,
   onChanged,
+  onError,
 }: {
   plans: Plan[];
   openPlanId: string | null;
   onOpen: (id: string) => void;
   onClose: () => void;
   onChanged: () => void;
+  /** 쓰기 실패(확정 충돌 등)를 사용자에게 알린다. */
+  onError: (message: string) => void;
 }) {
   const [versions, setVersions] = useState<PlanVersion[]>([]);
   const [selected, setSelected] = useState<string>(CURRENT); // CURRENT 또는 PlanVersion.id
@@ -144,17 +147,27 @@ export function PlanPanel({
     if (!openPlan) return;
     const label =
       window.prompt('이 버전의 이름/사유 (선택):', '') ?? undefined;
-    await api.snapshotPlan(openPlan.id, label || undefined);
+    try {
+      await api.snapshotPlan(openPlan.id, label || undefined);
+    } catch (e) {
+      onError(writeErrorMessage(e, '이 기획'));
+    }
     refresh();
-  }, [openPlan, refresh]);
+  }, [openPlan, refresh, onError]);
 
   const changeStatus = useCallback(
     async (status: PlanStatus) => {
       if (!openPlan || status === openPlan.status) return;
-      await api.updatePlan(openPlan.id, { status }, openPlan.version);
+      // 확정은 착수 게이트다 — 실패를 삼키면 사용자는 확정된 줄 안다.
+      // 충돌이면 그사이 Claude 세션이 본문을 고친 것이니, 최신본을 다시 보고 확정하게 한다.
+      try {
+        await api.updatePlan(openPlan.id, { status }, openPlan.version);
+      } catch (e) {
+        onError(writeErrorMessage(e, '이 기획'));
+      }
       refresh();
     },
-    [openPlan, refresh],
+    [openPlan, refresh, onError],
   );
 
   const q = query.trim().toLowerCase();
@@ -219,6 +232,14 @@ export function PlanPanel({
           </div>
         </div>
 
+        {openPlan.needsSync && (
+          <div className="plan-sync-banner" role="status">
+            <strong>이슈 재동기화 필요</strong> — {openPlan.syncReason}. 진행 중인
+            이슈는 그대로 두었습니다. Claude Code에서 <code>/ib-sync</code>를 실행해
+            이슈를 이 기획에 다시 맞추세요.
+          </div>
+        )}
+
         <div className="plan-doc">
           <div className="plan-page-body">
             <Markdown>{content}</Markdown>
@@ -282,6 +303,14 @@ export function PlanPanel({
                   <span className={`status-chip status-chip--${p.status}`}>
                     {STATUS_LABEL[p.status]}
                   </span>
+                  {p.needsSync && (
+                    <span
+                      className="status-chip status-chip--sync"
+                      title={p.syncReason ?? '이슈 재동기화 필요'}
+                    >
+                      동기화 필요
+                    </span>
+                  )}
                 </td>
                 <td className="col-constraints">{fmtDate(p.updatedAt)}</td>
               </tr>

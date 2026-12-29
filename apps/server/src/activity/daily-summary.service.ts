@@ -37,6 +37,7 @@ const ACTION_LABEL: Record<string, string> = {
   snapshot: '스냅샷',
   linked: '연동',
   deleted: '삭제',
+  synced: '동기화',
 };
 
 /**
@@ -305,7 +306,18 @@ export class DailySummaryService {
     prompt: string,
     cwd?: string | null,
   ): Promise<{ text: string; model: string | null }> {
-    const args = ['-p', '--output-format', 'text'];
+    // 요약은 순수 텍스트 생성이다. 도구·MCP를 실제로 끈다(주석만으론 보장되지 않는다):
+    // cwd(repoPath)엔 보통 issue-board MCP를 가리키는 .mcp.json이 있고, 프롬프트엔 이슈 본문
+    // (사람·에이전트가 쓴 텍스트)이 들어간다. 그 텍스트가 지시처럼 읽혀 보드를 고치거나
+    // 저장소 파일을 읽지 못하도록 내장 도구는 없음(--tools ""), MCP 서버도 없음(--strict-mcp-config).
+    const args = [
+      '-p',
+      '--output-format',
+      'text',
+      '--tools',
+      '',
+      '--strict-mcp-config',
+    ];
     if (CLI_MODEL) args.push('--model', CLI_MODEL);
 
     // cwd는 실존 디렉토리일 때만(없는 repoPath면 spawn이 ENOENT). PATH는 GUI/최소 환경에서

@@ -143,7 +143,39 @@ id의 화면으로 전환하고, `wfBack`은 직전 화면으로 돌아가며, �
 - 컴포넌트가 부족하면 위 클래스를 조합해 만든다. 화면마다 다른 스타일을 새로 정의하지 마라.
 - 루트 요소에 `data-screen="<화면id>"`를 붙인다 — 이슈가 이 id(`screenId`)로 화면을 연동한다.
 - 네트워크/외부 리소스(CDN·웹폰트·원격 이미지·fetch·URL) 금지. 인라인 `<style>`+`<script>`만.
-  저채도 그레이스케일 low-fi.
+  기본은 저채도 그레이스케일 low-fi다. 디자인 시스템이 있으면 아래 "디자인 토큰 반영"에서
+  허용한 값만 덧입힌다.
+
+## 디자인 토큰 반영 (디자인 시스템이 있을 때만)
+
+와이어프레임 단계에서 `get_design(projectId, applicationId)`로 그 앱에 적용되는 디자인을
+읽는다(앱 전용이 없으면 공통을 이어받는다). **디자인이 있으면** 공통 `<style>` **바로 뒤에**
+아래 덮어쓰기 블록을 붙여 **강조색 · 모서리 반경 · 본문 폰트만** 제품 톤으로 맞춘다.
+배경·면·선·채움(`--wf-bg`·`--wf-surface`·`--wf-line`·`--wf-fill`)은 **그레이스케일 그대로** 둔다
+— 와이어프레임은 레이아웃·흐름을 보는 low-fi이고, 색을 다 입히면 시안처럼 읽혀 검토 초점이 흐려진다.
+
+| 와이어프레임 변수 | 디자인 토큰 |
+| --- | --- |
+| `--wf-ink` (본문 글자) | `neutral.text` |
+| `--wf-accent` (주 버튼·활성 탭·링크) | `brand.main` |
+| `--wf-accent-soft` (선택된 칩·강조 배경) | `brand.mainSoft` |
+| `--wf-radius` | `radius.md` (px) |
+| `body` `font-family` | `fontBody` — **시스템 폰트 스택 부분만**. 웹폰트 이름은 빼라(외부 리소스 금지) |
+
+```html
+<style>/* design tokens: <앱 이름 또는 "공통"> */
+  :root{ --wf-ink:#1f2330; --wf-accent:#5b8cff; --wf-accent-soft:#eef3ff; --wf-radius:10px; }
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+  .wf-btn-primary{background:var(--wf-accent);border-color:var(--wf-accent)}
+  .wf-tabbar button.active{color:var(--wf-accent)}
+  .wf-badge.active{background:var(--wf-accent-soft);color:var(--wf-accent)}
+</style>
+```
+
+- **모든 화면에 같은 블록**을 붙인다(값은 토큰에서 그대로). 화면마다 다른 색을 만들지 마라.
+- 디자인이 **없으면** 이 블록을 넣지 않는다(그레이스케일). 보고에 "`/ib-design`으로 디자인을
+  만들면 다음 재생성 때 강조색이 반영된다"고 알린다.
+- 시맨틱 색(`success`·`danger` 등)·타이포 스케일은 쓰지 않는다 — low-fi 범위를 넘는다.
 
 ## 인터랙션 규칙 (🔴 모든 화면)
 

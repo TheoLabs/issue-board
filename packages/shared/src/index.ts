@@ -88,6 +88,13 @@ export interface Plan {
   version: number;
   /** 소속 애플리케이션. 미분류는 null */
   applicationId: string | null;
+  /**
+   * 이슈 재동기화 필요 신호. 연결된 이슈가 있는 기획의 제목·본문이 바뀌면 켜지고,
+   * /ib-sync가 이슈를 맞춘 뒤 끈다(mark_plan_synced). 막는 장치가 아니라 신호다.
+   */
+  needsSync: boolean;
+  /** 왜 재동기화가 필요한지 (켜졌을 때만) */
+  syncReason: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -379,6 +386,7 @@ export const ACTIVITY_ACTION = [
   'snapshot',
   'linked',
   'deleted',
+  'synced',
 ] as const;
 export type ActivityAction = (typeof ACTIVITY_ACTION)[number];
 

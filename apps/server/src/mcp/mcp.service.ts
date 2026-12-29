@@ -161,6 +161,18 @@ export class McpService {
             status: p.status,
           })),
           issuesWithoutPlan: issuesWithoutPlan.map((i) => i.key ?? i.id),
+          // 재동기화 신호: 이슈가 달린 기획의 본문이 바뀌었다. 착수를 막지는 않지만,
+          // 이 기획의 이슈를 새로 착수하기 전에 /ib-sync로 이슈를 기획에 맞추라는 뜻이다.
+          plansNeedingSync: plans
+            .filter((p) => p.needsSync)
+            .map((p) => ({
+              id: p.id,
+              title: p.title,
+              version: p.version,
+              reason: p.syncReason,
+            })),
+          syncRule:
+            'plansNeedingSync의 기획은 본문이 바뀌어 연결된 이슈가 어긋났을 수 있다. 그 기획의 이슈를 새로 착수하기 전에 사용자에게 /ib-sync 실행을 권하라. 이미 진행 중인 이슈는 그대로 둔다.',
         };
         return json({
           matched: true,
@@ -736,7 +748,7 @@ export class McpService {
     this.tool(
       server,
       'update_plan',
-      '기존 기획서 작업본을 수정한다(덮어쓰기). 초안 편집은 버전을 쌓지 않아 잦은 수정에 효율적이다. status를 "approved"로 바꾸면 그 시점이 자동으로 마일스톤 버전이 된다. 기획 개정은 create_plan(새 기획)이 아니라 이 툴을 써라. 주지 않은 필드는 유지된다. ⚠️ 낙관적 잠금: title/content를 바꿀 때는 수정의 근거로 읽은 기획의 version이 필수다(get_plan/get_project_context 응답). 그사이 다른 곳에서 고쳤으면 충돌로 거부된다 — 다시 읽고 병합한 뒤 재시도하라. status만 바꿀 때는 생략할 수 있다.',
+      '기존 기획서 작업본을 수정한다(덮어쓰기). 초안 편집은 버전을 쌓지 않아 잦은 수정에 효율적이다. status를 "approved"로 바꾸면 그 시점이 자동으로 마일스톤 버전이 된다. 기획 개정은 create_plan(새 기획)이 아니라 이 툴을 써라. 주지 않은 필드는 유지된다. ⚠️ 낙관적 잠금: title/content를 바꿀 때는 수정의 근거로 읽은 기획의 version이 필수다(get_plan/get_project_context 응답). 그사이 다른 곳에서 고쳤으면 충돌로 거부된다 — 다시 읽고 병합한 뒤 재시도하라. status만 바꿀 때는 생략할 수 있다. 연결된 이슈가 있는 기획의 title/content를 바꾸면 응답의 needsSync가 true가 된다 — 그때는 사용자에게 /ib-sync로 이슈를 다시 맞추자고 안내하라(진행 중 이슈는 그대로 둔다).',
       {
         planId: z.string(),
         title: z.string().optional(),
@@ -770,6 +782,23 @@ export class McpService {
           ),
         );
       },
+    );
+
+    this.tool(
+      server,
+      'mark_plan_synced',
+      '기획의 재동기화 신호(needsSync)를 끈다. /ib-sync가 그 기획의 이슈·도메인·화면을 기획에 맞춘 뒤(사용자가 고른 반영까지 끝낸 뒤) 마지막에 호출한다. version은 동기화의 근거로 읽은 기획의 version이다 — 그사이 기획이 또 바뀌었으면 새 변경이 반영되지 않았으므로 충돌로 거부된다(다시 점검하라).',
+      {
+        planId: z.string(),
+        version: VERSION_REQUIRED,
+      },
+      async (args) =>
+        json(
+          await this.plans.markSynced(
+            args.planId as string,
+            args.version as number,
+          ),
+        ),
     );
 
     this.tool(

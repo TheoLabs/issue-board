@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE `Plan` ADD COLUMN `needsSync` BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN `syncReason` VARCHAR(300) NULL;

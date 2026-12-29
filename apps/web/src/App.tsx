@@ -15,7 +15,7 @@ import type {
   UpdateIssueDto,
 } from '@issue-board/shared';
 import { ISSUE_STATUS, ISSUE_PRIORITY } from '@issue-board/shared';
-import { api, ApiError } from './api/client';
+import { api, isConflict, writeErrorMessage } from './api/client';
 import { useTheme } from './theme';
 import { useBoardEvents } from './api/useBoardEvents';
 import { IssueBoard } from './components/IssueBoard';
@@ -35,6 +35,9 @@ import { Overview } from './components/Overview';
 import { DailyReport } from './components/DailyReport';
 import { Erd } from './components/Erd';
 import { PlanPanel } from './components/PlanPanel';
+
+/** SSE 이벤트를 모으는 시간. 연속 쓰기 한 묶음을 한 번의 리로드로 합친다. */
+const EVENT_RELOAD_DEBOUNCE_MS = 300;
 
 type Tab =
   | 'overview'
@@ -140,7 +143,12 @@ export function App() {
     }
   }, [urlProjectId, projects]);
 
+  // 로드 요청 순번. 응답은 보낸 순서대로 오지 않는다 — 프로젝트를 바꾸는 사이 이전 프로젝트의
+  // 응답이 늦게 오거나, 연속 이벤트로 겹친 로드의 옛 응답이 나중에 오면 화면(과 version)을
+  // 옛 상태로 덮어쓴다. 가장 마지막에 보낸 요청의 응답만 반영한다.
+  const loadSeq = useRef(0);
   const loadProject = useCallback((projectId: string) => {
+    const seq = ++loadSeq.current;
     Promise.all([
       api.listApplications(projectId),
       api.listPlans(projectId),
@@ -148,42 +156,50 @@ export function App() {
       api.listWireframes(projectId),
       api.listDomains(projectId),
       api.listDesigns(projectId),
-    ]).then(([apps, pl, is, wf, dm, ds]) => {
-      setApplications(apps);
-      // 선택 앱 유지: 현재 선택이 이 프로젝트 앱에 있으면 그대로(같은 프로젝트 리로드),
-      // 아니면 저장값 → 첫 앱 순으로. 다른 프로젝트 id는 apps에 없어 자연히 리셋된다.
-      setSelectedAppId((prev) => {
-        if (prev && apps.some((a) => a.id === prev)) return prev;
-        const saved = readSavedApp(projectId);
-        if (saved && apps.some((a) => a.id === saved)) return saved;
-        return apps[0]?.id ?? null;
+    ])
+      .then(([apps, pl, is, wf, dm, ds]) => {
+        if (seq !== loadSeq.current) return; // 더 새 요청이 있다 — 이 응답은 낡았다
+        setApplications(apps);
+        // 선택 앱 유지: 현재 선택이 이 프로젝트 앱에 있으면 그대로(같은 프로젝트 리로드),
+        // 아니면 저장값 → 첫 앱 순으로. 다른 프로젝트 id는 apps에 없어 자연히 리셋된다.
+        setSelectedAppId((prev) => {
+          if (prev && apps.some((a) => a.id === prev)) return prev;
+          const saved = readSavedApp(projectId);
+          if (saved && apps.some((a) => a.id === saved)) return saved;
+          return apps[0]?.id ?? null;
+        });
+        setPlans(pl);
+        setIssues(is);
+        setDomains(dm);
+        setDesigns(ds);
+        setActiveDomainId((prev) =>
+          prev && dm.some((d) => d.id === prev) ? prev : (dm[0]?.id ?? null),
+        );
+        // IA sequence 오름차순 → 이름(숫자 자연 정렬) → 같은 이름은 버전 내림차순(최신 먼저).
+        const sortedWf = [...wf].sort(
+          (a, b) =>
+            a.sequence - b.sequence ||
+            a.name.localeCompare(b.name, undefined, { numeric: true }) ||
+            b.version - a.version,
+        );
+        setWireframes(sortedWf);
+        // 선택 유지: 기존 이름이 아직 있으면 그대로, 없으면 첫 이름.
+        setActiveName((prev) => {
+          const next =
+            prev && sortedWf.some((w) => w.name === prev)
+              ? prev
+              : (sortedWf[0]?.name ?? null);
+          // 그 이름의 최신 버전을 기본 선택
+          setActiveVersionId(sortedWf.find((w) => w.name === next)?.id ?? null);
+          return next;
+        });
+      })
+      .catch((e: unknown) => {
+        if (seq !== loadSeq.current) return;
+        setNotice(
+          `보드를 불러오지 못했습니다: ${e instanceof Error ? e.message : String(e)}`,
+        );
       });
-      setPlans(pl);
-      setIssues(is);
-      setDomains(dm);
-      setDesigns(ds);
-      setActiveDomainId((prev) =>
-        prev && dm.some((d) => d.id === prev) ? prev : (dm[0]?.id ?? null),
-      );
-      // IA sequence 오름차순 → 이름(숫자 자연 정렬) → 같은 이름은 버전 내림차순(최신 먼저).
-      const sortedWf = [...wf].sort(
-        (a, b) =>
-          a.sequence - b.sequence ||
-          a.name.localeCompare(b.name, undefined, { numeric: true }) ||
-          b.version - a.version,
-      );
-      setWireframes(sortedWf);
-      // 선택 유지: 기존 이름이 아직 있으면 그대로, 없으면 첫 이름.
-      setActiveName((prev) => {
-        const next =
-          prev && sortedWf.some((w) => w.name === prev)
-            ? prev
-            : (sortedWf[0]?.name ?? null);
-        // 그 이름의 최신 버전을 기본 선택
-        setActiveVersionId(sortedWf.find((w) => w.name === next)?.id ?? null);
-        return next;
-      });
-    });
   }, []);
 
   useEffect(() => {
@@ -221,12 +237,34 @@ export function App() {
     setActiveVersionId(first?.id ?? null);
   }, [selectedAppId, applications, wireframes, activeName]);
 
-  // 외부 Claude 세션(MCP) 변경을 실시간 반영
+  // 외부 Claude 세션(MCP) 변경을 실시간 반영.
+  // 이벤트마다 보드 전체(와이어프레임 HTML 포함 수백 KB)를 다시 받으면, /ib-generate처럼
+  // 수십 건을 연달아 쓰는 동안 같은 로드가 수십 번 겹친다. 잠깐 모았다가 한 번만 다시 받는다.
+  // 모으는 동안 한 건이라도 보고 있는 프로젝트의 변경이었으면 그 프로젝트를 다시 받는다.
+  const reloadTimer = useRef<number | undefined>(undefined);
+  const reloadSelected = useRef(false);
+  useEffect(
+    () => () => {
+      window.clearTimeout(reloadTimer.current);
+      reloadSelected.current = false;
+    },
+    [selectedId],
+  );
   useBoardEvents(
     useCallback(
       (event) => {
-        if (event.projectId === selectedId) loadProject(selectedId);
-        api.listProjects().then(setProjects);
+        if (event.projectId === selectedId) reloadSelected.current = true;
+        window.clearTimeout(reloadTimer.current);
+        reloadTimer.current = window.setTimeout(() => {
+          if (reloadSelected.current && selectedId) loadProject(selectedId);
+          reloadSelected.current = false;
+          api
+            .listProjects()
+            .then(setProjects)
+            .catch(() => {
+              /* 목록 갱신 실패는 다음 이벤트에서 다시 시도된다 */
+            });
+        }, EVENT_RELOAD_DEBOUNCE_MS);
       },
       [selectedId, loadProject],
     ),
@@ -297,15 +335,8 @@ export function App() {
           );
         })
         .catch((e: unknown) => {
-          const conflict = e instanceof ApiError && e.status === 409;
-          setNotice(
-            conflict
-              ? '그사이 다른 곳(Claude 세션·다른 탭)에서 이 이슈가 수정돼 반영하지 못했습니다. 최신 내용을 불러왔으니 다시 시도하세요.'
-              : e instanceof Error
-                ? e.message
-                : String(e),
-          );
-          if (conflict) loadProject(issue.projectId);
+          setNotice(writeErrorMessage(e, '이 이슈'));
+          if (isConflict(e)) loadProject(issue.projectId);
         });
     },
     [loadProject],
@@ -416,9 +447,12 @@ export function App() {
         `"${wf.name}" v${wf.version}을(를) 삭제할까요? 되돌릴 수 없습니다.`,
       );
       if (!ok) return;
-      api.deleteWireframe(wf.id).then(() => {
-        if (selectedId) loadProject(selectedId);
-      });
+      api
+        .deleteWireframe(wf.id)
+        .then(() => {
+          if (selectedId) loadProject(selectedId);
+        })
+        .catch((e: unknown) => setNotice(writeErrorMessage(e, '화면')));
     },
     [selectedId, loadProject],
   );
@@ -426,9 +460,12 @@ export function App() {
   const deleteDomain = useCallback(
     (domain: Domain) => {
       if (!window.confirm(`도메인 "${domain.name}"을(를) 삭제할까요?`)) return;
-      api.deleteDomain(domain.id).then(() => {
-        if (selectedId) loadProject(selectedId);
-      });
+      api
+        .deleteDomain(domain.id)
+        .then(() => {
+          if (selectedId) loadProject(selectedId);
+        })
+        .catch((e: unknown) => setNotice(writeErrorMessage(e, '도메인')));
     },
     [selectedId, loadProject],
   );
@@ -802,6 +839,7 @@ export function App() {
                     onOpen={openPlan}
                     onClose={closePlan}
                     onChanged={() => selectedId && loadProject(selectedId)}
+                    onError={setNotice}
                   />
                 ))}
 

@@ -1,7 +1,11 @@
 # Issue Board — 아키텍처 설계 문서
 
-> Claude 에이전트가 **기획 · 와이어프레임 · 이슈 분리**를 수행하고, 그 산출물을
-> 로컬 대시보드로 시각화 · 관리하는 웹 애플리케이션.
+> Claude Code 세션이 **기획 · 도메인 · 디자인 · 와이어프레임 · 이슈**를 만들어 적재하고,
+> 그 산출물을 로컬 대시보드에서 보고 다루는 프로젝트 컨텍스트 허브.
+>
+> 이 문서는 현재 코드 기준이다. 스키마의 단일 출처는 `apps/server/prisma/schema.prisma`,
+> 공유 타입은 `packages/shared/src/index.ts`, 스킬 규격은 `agent/skills/ib-shared/`다.
+> 면접·소개용 요약은 [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md).
 
 ---
 
@@ -9,346 +13,300 @@
 
 | # | 목표 | 설계에 미치는 영향 |
 |---|------|--------------------|
-| G1 | 기획/이슈 산출물을 **영속화**하고 사용자가 상호작용 | MySQL(AWS RDS) + REST API |
-| G2 | 와이어프레임은 **조회 전용** (편집·상호작용 제외) | 정적 아티팩트로 저장, read-only 렌더 |
-| G3 | **최초 생성**은 터미널의 Claude Code 세션이 수행 | MCP write 툴로 DB 적재 (API 키·Agent SDK 불필요) |
-| G4 | **다른 Claude 세션**이 보드를 읽고 산출물을 자동 갱신 | 로컬 **MCP 서버** 노출 |
-| G5 | 서버·웹·에이전트는 **로컬 실행**, 데이터는 **공유 DB** | 앱은 로컬 프로세스, 저장소는 AWS RDS(MySQL) 한 곳 |
+| G1 | 산출물을 **영속화**하고 사람이 대시보드에서 다룬다 | MySQL(AWS RDS) + REST API |
+| G2 | 와이어프레임은 **클릭해 볼 수 있는 lo-fi** — 편집 대상이 아니라 재생성 대상 | 화면별 HTML을 버전으로 쌓고 `iframe sandbox`로 렌더 |
+| G3 | **생성 주체는 Claude Code 세션**(사용자 구독) | MCP write 툴로 적재. 서버에 API 키·Agent SDK 없음 |
+| G4 | **다른 세션**이 보드를 읽고 진행을 갱신한다 | 로컬 MCP 서버, `repoPath`(cwd)로 프로젝트 매칭 |
+| G5 | 앱은 로컬, 데이터는 **공유 DB** | 서버·웹은 로컬 프로세스, 저장소는 RDS 한 곳 |
+| G6 | **기획이 확정돼야 개발한다** | 서버가 착수 가드를 강제 (4-1) |
 
-**핵심 설계 결정**: 이슈보드는 단순 CRUD 앱이 아니라 **"프로젝트 컨텍스트의 공유 허브"**다.
-생성 주체는 항상 **Claude Code 세션(사용자 구독)**이며, 웹 UI는 **순수 시각화 + CRUD 상호작용**만
-담당한다. 최초 생성이든 이후 갱신이든 **"Claude Code → MCP → DB"** 단일 경로로 통일된다.
-→ **Anthropic API 키·토큰 비용·별도 Agent Runner가 전부 불필요.**
+**핵심 결정**: 이슈보드는 CRUD 앱이 아니라 **"프로젝트 컨텍스트의 공유 허브"**다. 생성은 항상
+Claude Code 세션이 하고, 웹은 시각화와 사람의 결정(확정·상태·체크)을 맡는다. 최초 생성이든
+이후 갱신이든 **"Claude Code → MCP → Service → DB"** 한 경로로 통일된다.
 
 ---
 
 ## 2. 전체 구성도
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                        로컬 머신                              │
-│                                                              │
-│   ┌──────────────┐        HTTP / SSE                         │
-│   │ React + Vite │◀──────────────────────┐                  │
-│   │  (대시보드)   │                        │                  │
-│   └──────────────┘                        ▼                  │
-│                                  ┌───────────────────┐       │
-│                                  │  NestJS  :4000     │       │
-│                                  │                    │       │
-│                                  │  ┌──────────────┐  │       │
-│                                  │  │ REST API     │  │  G1   │
-│                                  │  │ SSE Gateway  │  │       │
-│                                  │  └──────────────┘  │       │
-│   Claude Code 세션들 ──MCP────▶  │  ┌──────────────┐  │ G3/G4 │
-│   · 최초 생성(수동)               │  │ MCP Server   │  │       │
-│   · 다른 프로젝트 세션            │  │ (read/write) │  │       │
-│                                  │  └──────────────┘  │       │
-│                                  │         │          │       │
-│                                  │  Prisma Client     │       │
-│                                  └─────────┼──────────┘       │
-└────────────────────────────────────────────┼─────────────────┘
-                                             │ TCP :3306
-                                             ▼
-                                     ┌─────────────────┐
-                                     │  AWS RDS        │  G5
-                                     │  MySQL 8        │
-                                     └─────────────────┘
+┌───────────────────────────────────── 로컬 머신 ─────────────────────────────────────┐
+│                                                                                       │
+│  ┌──────────────────┐   REST /api · SSE      ┌──────────────────────────────────┐    │
+│  │ React + Vite     │◀──────────────────────▶│  NestJS :4000                     │    │
+│  │ 대시보드 :5173    │                        │                                   │    │
+│  └────────┬─────────┘                        │  Controllers (REST)   MCP (/mcp)  │    │
+│           │ GIS OAuth                         │          │                │        │    │
+│           ▼                                   │          ▼                ▼        │    │
+│     Google Drive                              │       Service 계층 (단일 진입점)   │    │
+│     (일일 보고서)                              │   가드 · 잠금 · 롤업 · 참조 검증    │    │
+│                                               │          │                         │    │
+│  Claude Code 세션들 ──── MCP(HTTP) ─────────▶ │   ActivityService.record ─▶ SSE   │    │
+│  · /ib-* 스킬 (생성·동기화·진척)               │          │                         │    │
+│  · 개발 중인 다른 프로젝트 세션                 │   DailySummary ─ claude -p (CLI)  │    │
+│                                               │          │                         │    │
+│                                               │   Prisma Client                    │    │
+│                                               └──────────┼────────────────────────┘    │
+└──────────────────────────────────────────────────────────┼─────────────────────────────┘
+                                                           │ TCP :3306
+                                                           ▼
+                                                  AWS RDS · MySQL 8
 ```
 
-REST와 MCP는 **동일한 서비스 계층(Service Layer)**을 공유한다.
-즉 `ProjectService.createIssue()` 하나를 REST 컨트롤러와 MCP 툴이 함께 호출 →
-비즈니스 로직 중복 없음, 일관성 보장.
+REST와 MCP는 **같은 Service 계층**을 호출한다. 착수 가드·낙관적 잠금·상태 롤업·참조 검증이
+Service 한 곳에 있으므로 어느 경로로 쓰든 같은 규칙이 적용된다.
 
 ---
 
-## 3. 데이터 모델 (Prisma / MySQL)
+## 3. 데이터 모델
 
-아래는 설계 의도를 보이는 축약본이다. **실제 스키마의 단일 출처는
-`apps/server/prisma/schema.prisma`** — 컬럼 타입 지정(`@db.Text` 등)까지 그쪽에 있다.
+| 모델 | 역할 | 핵심 필드 |
+|---|---|---|
+| `Project` | 프로젝트. 외부 세션 매칭의 기준 | `repoPath`(unique, cwd 절대경로) |
+| `Application` | 전달 표면(고객 앱·백오피스 등) | `key`, `issuePrefix`(이슈 키 접두사), `issueSeq`(앱별 순번 카운터) |
+| `Plan` | 기획서 작업본(마크다운 9섹션) | `status`(draft·approved·archived), `version`(낙관적 잠금), `needsSync`·`syncReason`(재동기화 신호) |
+| `PlanVersion` | 확정본 마일스톤 스냅샷 | `version`(마일스톤 번호, `Plan.version`과 별개), `label` |
+| `Domain` | 엔티티/테이블 정의 (앱 공유) | `columns`·`lifecycle`(JSON), 이름 기준 upsert |
+| `Design` | 디자인 토큰 | `applicationId`(null = 프로젝트 공통), `tokens`(JSON) |
+| `Wireframe` | 화면 HTML (버전 누적) | `screens`(HTML의 `data-screen` id 목록), `sequence`(IA 순서), `version` |
+| `Issue` | 에픽/태스크 트리 | `type`, `status`, `value`·`effort`→`priority`, `parentId`, `planId`·`screenId`·`domainId`·`applicationId`, `key`(예: `CH-12`), `version` |
+| `ActivityLog` | 모든 변경의 기록 | `entityType`, `action`, `changes`(JSON), `source`(user=웹 · agent=MCP) |
+| `DailySummary` | 하루치 AI 요약 저장본 | `date`+`timezone`, `status`, `createdBy`(manual·schedule) |
 
-MySQL이라서 지켜야 하는 두 가지:
-- `String`의 기본 매핑은 `VARCHAR(191)`이다. 본문·JSON처럼 길어지는 값은
-  `@db.Text` / `@db.LongText`를 **명시**해야 잘리지 않는다.
-- `TEXT`/`LONGTEXT` 컬럼에는 **DEFAULT를 걸 수 없다**. JSON 문자열 필드
-  (`Domain.columns`, `Design.tokens`, `DailySummary.content`)는 DB 기본값 대신
-  서비스 계층이 항상 값을 채운다.
+**MySQL 주의점**
+- `String` 기본 매핑은 `VARCHAR(191)`이다. 본문·JSON은 `@db.Text`/`@db.LongText`를 명시한다.
+- `TEXT` 컬럼에는 DEFAULT를 걸 수 없다. JSON 문자열 필드(`Domain.columns`, `Design.tokens`,
+  `DailySummary.content`)는 서비스가 항상 값을 채운다.
+- 유니크 인덱스는 NULL을 여럿 허용한다. 그래서 "앱당 디자인 하나"(공통 = `applicationId` null)는
+  DB가 아니라 서비스가 보장한다 (8장 남은 과제 참고).
 
-```prisma
-// schema.prisma
-datasource db {
-  provider = "mysql"
-  url      = env("DATABASE_URL") // mysql://user:pw@host:3306/issue_board
-}
-
-model Project {
-  id          String   @id @default(cuid())
-  name        String
-  description String?
-  // 외부 세션이 어떤 로컬 경로의 프로젝트인지 매칭하기 위한 키
-  repoPath    String?  @unique
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  plans       Plan[]
-  issues      Issue[]
-  wireframes  Wireframe[]
-}
-
-model Plan {
-  id          String   @id @default(cuid())
-  projectId   String
-  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  title       String
-  // 마크다운 기획서 본문. 사용자 편집 가능(G1)
-  content     String
-  status      String   @default("draft") // draft | approved | archived
-  version     Int      @default(1)       // 낙관적 잠금(동시성)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-}
-
-model Issue {
-  id          String   @id @default(cuid())
-  projectId   String
-  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  title       String
-  body        String
-  status      String   @default("todo")  // todo | in_progress | done | blocked
-  priority    String   @default("medium")// low | medium | high
-  labels      String   @default("[]")    // JSON 문자열 (스칼라 배열 미지원)
-  // 이슈 간 의존/분리 추적
-  parentId    String?
-  parent      Issue?   @relation("IssueTree", fields: [parentId], references: [id])
-  children    Issue[]  @relation("IssueTree")
-  version     Int      @default(1)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-}
-
-model Wireframe {
-  id          String   @id @default(cuid())
-  projectId   String
-  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  name        String
-  // 조회 전용(G2). 포맷 선택은 4장 참조
-  format      String   @default("html")  // html | excalidraw | mermaid | svg
-  content     String
-  createdAt   DateTime @default(now())
-  // updatedAt 없음 — 편집 대상이 아니라 재생성 대상
-}
-```
-
-> `AgentJob` 모델 없음 — 생성이 백엔드 백그라운드 작업이 아니라 Claude Code 세션에서
-> 일어나므로 Job 상태를 서버가 추적할 필요가 없다.
-
-**설계 노트**
-- `version` 필드로 **낙관적 잠금**: 웹 세션과 외부 세션이 같은 이슈를 동시 수정하면
-  버전 불일치 시 409 반환 → 무음 덮어쓰기 방지.
-- `Project.repoPath`: 외부 Claude 세션이 "지금 이 로컬 경로의 프로젝트"를
-  보드의 프로젝트와 자동 매칭하는 열쇠(G4). MCP 툴이 `cwd`로 조회.
-- 와이어프레임에 `version`/`updatedAt` 없음 — 상호작용 제외 원칙(G2)을 스키마로 강제.
+**관계와 삭제**
+- 프로젝트를 지우면 소속 데이터가 전부 FK Cascade로 함께 지워진다.
+- 앱·도메인을 지우면 이슈의 해당 연결만 풀린다(SetNull).
+- 기획을 지우면 **연결된 이슈도 함께 지워진다** (4-6).
+- `screenId`는 FK가 아니라 와이어프레임 HTML의 `data-screen` 값이다. 그래서 적재할 때 실제
+  `screens` 목록에 있는지 서비스가 검사한다.
 
 ---
 
-## 4. 와이어프레임 포맷
+## 4. 핵심 규칙 (Service 계층이 강제)
 
-조회 전용이므로 **정적 렌더 가능성**이 최우선. 후보 비교:
+### 4-1. 기획 확정 가드 (착수 게이트)
+이슈를 `in_progress`나 `done`으로 바꾸려면 연결된 기획이 `approved`여야 한다. **예외가 없다** —
+기획이 연결되지 않았거나 찾을 수 없어도 막는다(판정 근거가 없으므로).
+- 처음부터 `in_progress`·`done`으로 **생성**하는 경우에도 적용된다.
+- 같은 호출에서 `planId`도 바꾸면 **바뀐 뒤의 기획**으로 판정한다.
+- `get_project_context`의 `guard`가 에이전트에게 미리 신호를 준다(`unapprovedPlans`, `issuesWithoutPlan`).
 
-| 포맷 | 생성 난이도 | 렌더 | 추천 |
-|------|------------|------|------|
-| **HTML 조각** | 낮음 (에이전트가 잘 생성) | iframe sandbox | ✅ 1순위 |
-| Excalidraw JSON | 중 | `@excalidraw/excalidraw` 뷰어 | 손그림 느낌 원하면 |
-| Mermaid | 낮음 | mermaid.js | 플로우/구조도 위주면 |
-| SVG | 중 | 그대로 | 세밀 제어 필요 시 |
+### 4-2. 상위 이슈 상태 롤업
+하위 상태가 바뀌거나 하위가 생기거나 없어지면, 부모부터 루트까지 거슬러 올라가며 다시 계산한다.
 
-**권장: HTML 조각 (Tailwind 인라인)**. 에이전트가 실제 레이아웃에 가까운 결과를
-빠르게 만들고, `<iframe sandbox>`로 안전하게 렌더. 나중에 다른 포맷 추가 가능하도록
-`format` 필드로 다형성 확보.
+| 하위 상태 | 상위 |
+|---|---|
+| 전부 `done` | `done` |
+| 전부 `todo` | 변경 없음 (되돌리지 않는다) |
+| 그 밖 | `in_progress` (단, 사람이 세운 `blocked`는 풀지 않는다) |
+
+상위 기획이 미확정이면 롤업만 조용히 건너뛴다. 하위의 정당한 전이까지 실패시키지 않기 위해서다.
+롤업 실패는 로그만 남기고 원래 쓰기는 유지한다. 상위 본문의 완료 조건 체크박스는 서버가
+건드리지 않는다 — `ib-progress`가 근거를 보고 채운다.
+
+### 4-3. 낙관적 잠금 (웹·에이전트 공통)
+- `Issue`·`Plan`은 `version`을 가진다. 대시보드는 `If-Match: <version>` 헤더로, MCP는 `version` 인자로 보낸다.
+- 버전 비교와 쓰기는 **조건부 update 하나**(`where: { id, version }`)로 묶는다. 그래서 읽고 쓰는
+  사이에 끼어든 쓰기도 409로 거부된다.
+- MCP 툴별 요구:
+  - `update_issue`: **필수** (본문 덮어쓰기)
+  - `update_plan`: 제목·본문을 바꿀 때 **필수**, 상태만 바꿀 때는 선택
+  - 상태 전이·링크: 선택
+- 충돌 메시지는 "다시 읽고, 그사이 변경을 보존하도록 병합한 뒤 재시도"를 안내한다.
+  대시보드는 409를 받으면 알리고 최신본을 다시 불러온다.
+
+### 4-4. 참조 무결성
+- 이슈·기획·와이어프레임이 가리키는 `planId`·`domainId`·`applicationId`는 **존재하고 같은
+  프로젝트 소속**이어야 한다(`common/project-refs.ts`). FK는 존재만 보장하고 소속은 보장하지
+  않는다. 이 검사가 없으면 다른 프로젝트의 확정 기획을 연결해 4-1을 우회할 수 있다.
+- 부모 이슈는 같은 프로젝트여야 하고, 순환하면 안 된다.
+- enum 값(`status`·`type`·`value`·`effort`·`priority`)은 Service가 검사한다
+  (`common/enum-guard.ts`). MCP는 zod로 막지만 REST DTO는 인터페이스라 ValidationPipe가 못 막는다.
+
+### 4-5. 이슈 키
+`<앱 접두사>-<앱별 순번>` (예: `CH-12`). 생성 트랜잭션 안에서 `Application.issueSeq`를
+원자적으로 증가시켜 발급하므로 동시에 만들어도 겹치지 않는다. 키는 부여 후 불변이다.
+MCP·REST의 이슈 참조는 cuid와 키를 모두 받는다.
+
+### 4-6. 기획 개정 · 되돌리기 · 삭제
+
+| 상황 | 서버 동작 |
+|---|---|
+| 이슈가 달린 기획의 제목·본문 수정 | `needsSync = true` + 사유 기록. 막지는 않는다 — 신호다 |
+| 확정 되돌리기 (approved → draft) | 진행 중 이슈는 **그대로**. 재확정 전까지 새 착수·완료 전이는 4-1에 막힌다 |
+| `/ib-sync`가 이슈를 맞춘 뒤 | `mark_plan_synced(planId, version)`로 신호 해제. 그사이 기획이 또 바뀌었으면 충돌로 거부한다. 메타 표시라 `version`을 올리지 않는다 |
+| 기획 삭제 | 한 트랜잭션에서 **연결된 이슈와 함께 삭제**. 다른 기획에 속한 하위는 남고 상위 연결만 풀린다. 남은 상위는 다시 롤업한다 |
+
+확정 전이(draft→approved)는 `PlanVersion`에 "승인" 스냅샷을 남긴다. 확정본의 본문을 수정하면
+"수정" 스냅샷을 남긴다. 초안 편집은 이력을 쌓지 않는다.
+
+### 4-7. 디자인 상속
+디자인은 앱마다 하나다. 앱 전용 디자인이 없으면 프로젝트 공통 디자인을 이어받는다
+(`get_design` 응답의 `inherited: true`). 와이어프레임에는 강조색·모서리 반경·본문 폰트만 반영하고
+면은 그레이스케일 lo-fi로 둔다 (`ib-shared/wireframe-style.md`의 "디자인 토큰 반영").
 
 ---
 
-## 5. REST API (웹 UI ↔ NestJS)
+## 5. REST API (대시보드 ↔ 서버)
+
+웹은 Vite 프록시 `/api`를 거쳐 호출한다. **쓰기는 사람이 하는 결정만** 연다(상태·확정·체크·삭제).
+생성은 MCP가 담당한다(REST의 `POST` 생성 라우트는 프로젝트·기획·이슈뿐이다).
 
 ```
-# Projects
-GET    /projects
-POST   /projects
-GET    /projects/:id
+# 프로젝트 · 앱
+GET    /projects                          GET /projects/:id        POST /projects
+GET    /projects/:id/applications         GET /applications/:id    DELETE /applications/:id
 
-# Plans (G1: 상호작용 가능)
-GET    /projects/:id/plans
-POST   /projects/:id/plans
-PATCH  /plans/:id            # If-Match: version 헤더로 낙관적 잠금
-DELETE /plans/:id
+# 기획
+GET    /projects/:id/plans                POST /projects/:id/plans
+GET    /plans/:id                         GET  /plans/:id/versions
+PATCH  /plans/:id          (If-Match)     POST /plans/:id/snapshot
+DELETE /plans/:id          → { deletedIssues }
 
-# Issues (G1)
-GET    /projects/:id/issues
-POST   /projects/:id/issues
-PATCH  /issues/:id           # 상태 변경, 편집
-DELETE /issues/:id
+# 이슈
+GET    /projects/:id/issues               POST /projects/:id/issues
+GET    /issues/:id                        PATCH /issues/:id (If-Match)    DELETE /issues/:id
 
-# Wireframes (G2: 조회 전용)
-GET    /projects/:id/wireframes
-GET    /wireframes/:id
+# 도메인 · 와이어프레임 · 디자인 (조회 + 삭제)
+GET    /projects/:id/domains     GET /domains/:id      DELETE /domains/:id
+GET    /projects/:id/wireframes  GET /wireframes/:id   DELETE /wireframes/:id
+GET    /projects/:id/designs     GET /projects/:id/design
 
-# 실시간 반영 (MCP 세션의 변경을 대시보드에 푸시)
-GET    /events/stream        # SSE: project:updated / issue:changed 등
+# 활동 · 일일 요약
+GET    /projects/:id/activity/days | /trend | /trend/daily | /daily
+GET    /projects/:id/activity/daily/report      POST (재)생성 — 7장
+
+# 실시간
+GET    /events/stream      (SSE)
 ```
 
-**생성 엔드포인트 없음**: 기획/와이어프레임/이슈 생성은 REST가 아니라 **MCP 툴**로
-이뤄진다(6장). 백엔드에 Agent Runner나 Job 큐가 없으므로 장시간 작업 처리 로직도 불필요.
-
-**실시간 반영 (중요)**: 외부 Claude Code 세션이 MCP write 툴로 DB를 바꾸면, 웹은
-`GET /events/stream`(SSE)으로 변경 이벤트를 받아 대시보드를 즉시 갱신한다.
-Service 계층에서 write가 일어날 때 이벤트를 emit → REST/MCP 어느 경로의 변경이든 동일하게 전파.
+**오류 매핑**: Prisma 오류는 전역 필터(`common/prisma-exception.filter.ts`)가 4xx로 바꾼다
+(FK 위반 → 400, 대상 없음 → 404, 유니크 위반 → 409). 그 밖의 DB 오류만 500이다.
 
 ---
 
-## 6. MCP 서버 (외부 Claude 세션 ↔ NestJS) — G4의 핵심
+## 6. MCP 서버 (Claude Code 세션 ↔ 서버)
 
-이슈보드가 로컬 MCP 서버를 노출하면, 다른 터미널에서 코딩 중인 Claude Code 세션이
-붙어서 보드의 컨텍스트를 읽고 산출물을 갱신할 수 있다.
-
-**노출 툴 (초안)**
-
-| 툴 | 설명 | 방향 |
-|----|------|------|
-| `list_projects` | 전체 프로젝트 목록 | read |
-| `get_project_context` | `repoPath`(cwd)로 프로젝트 자동 매칭 후 기획+이슈+와이어프레임 요약 반환 | read |
-| `get_plan` | 특정 기획서 본문 | read |
-| `list_issues` | 상태/우선순위 필터로 이슈 조회 | read |
-| `get_wireframe` | 와이어프레임 조회 | read |
-| `create_project` | 새 프로젝트 등록 (`repoPath` 포함) | write |
-| `create_plan` | **최초 기획서 적재** (G3) | write |
-| `create_wireframe` | HTML 와이어프레임 적재 (G3) | write |
-| `create_issue` | 이슈 등록 (최초 분리 + 코딩 중 발견) | write |
-| `update_issue_status` | `todo→in_progress→done` 상태 전이 (하위→상위 자동 롤업) | write |
-| `update_plan` | 기획서 개정 (본문 전체 교체 — 변경을 섹션 안에 녹인다) | write |
-
-> **상위 이슈(에픽) 상태는 하위에서 산출된다.** 하위 이슈의 상태가 바뀌면
-> `IssuesService.update/create`가 부모부터 루트까지 거슬러 올라가며 다시 계산한다 —
-> 하위가 **전부 done이면 상위도 done**, **전부 todo면 그대로**, 그 밖에는 **in_progress**.
-> MCP·대시보드 어느 경로의 write든 이 한 곳을 지나므로 상태가 어긋나지 않는다.
-> 상위도 기획 확정 가드를 받는다 — 상위 기획이 미확정이면 **롤업만 조용히 건너뛴다**
-> (하위의 정당한 전이까지 실패시키지 않기 위해). 상위 본문의 완료 조건 체크박스는
-> 서버가 건드리지 않는다 — 그건 `ib-progress`가 근거를 보고 채운다.
-
-> **최초 생성 흐름(G3)도 이 write 툴들로 이뤄진다.** 별도의 생성 API가 없다 —
-> 터미널에서 Claude Code가 `create_project → create_plan → create_wireframe →
-> create_issue`를 순차 호출해 DB를 채운다.
-
-**연동 흐름 (G4 실현 시나리오)**
-```
-1. 사용자가 다른 터미널에서 프로젝트 X 작업 중 Claude Code 실행
-2. .mcp.json에 issue-board MCP 서버가 등록되어 있음
-3. Claude가 get_project_context(cwd) 호출 → 보드의 기획/이슈를 읽음
-4. 코드 작업 후 update_issue_status(issueId, "done") 호출
-5. 웹 대시보드가 SSE/폴링으로 변경 감지 → 실시간 반영
-```
-
-**전송 방식**: 로컬 전용이므로 stdio 또는 HTTP(SSE) MCP 트랜스포트.
-Claude Code 연동은 HTTP 방식이 `.mcp.json` 등록이 간단.
+- 전송: **Streamable HTTP, stateless** (`POST /mcp`, 요청마다 새 server+transport).
+  로컬 단일 사용자 전제다.
+- 등록: 대상 프로젝트 루트의 `.mcp.json`.
 
 ```json
-// 외부 프로젝트의 .mcp.json 예시
-{
-  "mcpServers": {
-    "issue-board": {
-      "type": "http",
-      "url": "http://localhost:4000/mcp"
-    }
-  }
-}
+{ "mcpServers": { "issue-board": { "type": "http", "url": "http://localhost:4000/mcp" } } }
 ```
 
----
+| 분류 | 툴 |
+|---|---|
+| 맥락 읽기 | `list_projects`, `get_project_context`(cwd로 매칭 + `guard`), `list_applications` |
+| 기획 | `create_plan`, `get_plan`, `update_plan`, `snapshot_plan`, `mark_plan_synced` |
+| 도메인 | `create_domain`(이름 upsert), `list_domains`, `get_domain`, `delete_domain` |
+| 디자인 | `create_design`(프로젝트+앱 upsert), `get_design` |
+| 와이어프레임 | `create_wireframe`(같은 이름이면 새 버전), `list_wireframes`(본문 제외), `get_wireframe`, `delete_wireframe` |
+| 이슈 | `create_issue`, `get_issue`, `list_issues`, `update_issue`, `update_issue_status`, `link_issue`, `delete_issue` |
+| 프로젝트·앱 | `create_project`, `create_application`, `delete_project`, `delete_application` |
+| 활동 | `get_daily_activity` |
 
-## 7. 생성 계층 — Claude Code 세션 (G3)
+`get_project_context`는 와이어프레임 HTML을 빼고 `screens`만 준다. 화면 하나가 수 KB라
+컨텍스트를 아끼기 위해서다. `guard`에는 착수 가드 신호(`unapprovedPlans`, `issuesWithoutPlan`)와
+재동기화 신호(`plansNeedingSync`)가 함께 담긴다.
 
-**백엔드에 에이전트 실행 코드가 없다.** 생성 주체는 항상 사용자의 Claude Code 세션이다.
+### 생성 계층 — 스킬 (`agent/skills`)
+서버에는 에이전트 실행 코드가 없다. 프롬프트와 규격은 스킬이 관리하고, `~/.claude/skills`에
+심볼릭 링크로 설치한다.
 
-- **API 키·Agent SDK·토큰 비용 전부 불필요** — 사용자 구독으로 동작
-- 최초 생성은 터미널에서 수동으로:
-  ```
-  # 프로젝트 루트에서 Claude Code 실행 후
-  "이 프로젝트 기획하고 와이어프레임이랑 이슈로 분리해서 이슈보드에 올려줘"
-  → Claude가 MCP 툴을 순차 호출:
-     create_project(repoPath=cwd)
-     → create_plan(...)        # 기획서(마크다운)
-     → create_wireframe(...)   # HTML 와이어프레임
-     → create_issue(...) × N   # 이슈 트리(parent/children)
-  ```
-- 이후 갱신(다른 세션, G4)도 **동일한 MCP 툴**을 사용 → 최초/이후가 하나의 경로로 통일
+```
+/ib-generate (오케스트레이터 — 단계마다 사용자 체크포인트)
+  0 앱 결정 → 1 /ib-plan → 2 /ib-domain → 2.5 /ib-design → 3 /ib-wireframe → 4 /ib-issues → 5 기획 확정
+유지보수: /ib-sync(기획↔산출물 차이 보고·선택 반영·신호 해제) · /ib-progress(완료 조건·상태 재조정)
+회고:     /ib-daily(일일 요약 → 구글 드라이브)
+```
 
-> 모든 생성·갱신이 **같은 Service 계층**(MCP 툴이 호출)을 통해 같은 DB에 쓰므로,
-> 웹의 CRUD 편집과 Claude Code의 생성이 자연스럽게 하나의 보드로 수렴한다.
-> 프롬프트 설계는 서버가 아니라 **CLAUDE.md / 슬래시 커맨드**로 관리하는 게 자연스럽다.
-
----
-
-## 8. 동시성 / 정합성
-
-- **낙관적 잠금**: `PATCH`는 `If-Match: <version>` 요구, 불일치 시 409.
-- **실시간 반영**: 웹은 SSE로 `project:updated` 이벤트 구독 → MCP 세션의 변경이
-  대시보드에 즉시 반영.
-- **와이어프레임**: 편집 불가이므로 충돌 없음. 재생성 시 새 레코드 추가(이력 보존).
+공통 규약(cwd 매칭·draft/upsert·낙관적 잠금·완료 조건 `- [ ]`·코드 구현 금지)은
+`ib-shared/conventions.md` 한 곳에 둔다.
 
 ---
 
-## 9. 기술 스택 확정
+## 7. 실시간 반영 · 활동 로그 · 일일 요약
+
+**쓰기 → 기록 → 이벤트**: 모든 쓰기 서비스는 `ActivityService.record` 하나를 호출한다.
+- 이 호출이 `ActivityLog`를 남기고 SSE 이벤트(`issue:changed`, `plan:changed` 등)를 보낸다.
+- 기록에 실패해도 원래 쓰기는 깨뜨리지 않는다.
+- 주체(`source`)는 요청 경로로 판별한다. `/mcp`면 agent, 나머지는 user다.
+
+**대시보드 갱신**
+- SSE 이벤트를 **300ms 모아** 한 번만 다시 불러온다. 보드 전체는 와이어프레임 HTML을 포함해
+  수백 KB라, `/ib-generate`처럼 연속으로 쓰는 동안 같은 로드가 수십 번 겹치지 않게 하기 위해서다.
+- 로드마다 순번을 매겨 **마지막 요청의 응답만** 반영한다. 프로젝트 전환이나 연속 이벤트 중에
+  늦게 온 옛 응답이 화면과 `version`을 되돌리지 않게 하기 위해서다.
+
+**일일 요약**: `DailySummaryService`가 그날의 활동과 실제 작업 항목의 현재 내용을 모아
+`claude -p`(CLI, headless)로 서술형 요약을 만든다.
+- 프롬프트는 stdin으로 넣는다.
+- `--tools ""`, `--strict-mcp-config`로 **도구와 MCP를 끈다**. 프롬프트에 이슈 본문이 들어가고
+  저장소 디렉터리(`.mcp.json` 포함)에서 실행되므로, 본문의 문장이 지시처럼 읽혀 보드를 고치지
+  못하게 하기 위해서다.
+- 수동: `POST /projects/:id/activity/daily/report`.
+- 자동: `DAILY_SUMMARY_ENABLED=1`이면 `DAILY_SUMMARY_CRON`(기본 매일 19:00 Asia/Seoul)에 실행한다.
+- 구글 드라이브 업로드는 브라우저가 직접 한다(GIS 토큰, `drive.file` 스코프, 서버 비밀값 없음).
+
+---
+
+## 8. 남은 과제
+
+| 항목 | 내용 |
+|---|---|
+| 디자인 동시 upsert | "앱당 하나"를 서비스가 조회→생성으로 보장한다. 두 세션이 동시에 저장하면 중복 행이 생길 수 있다. NOT NULL 범위 키 + 유니크 인덱스로 옮기려면 마이그레이션이 필요하다 |
+| 인증 | 로컬 단일 사용자 전제라 REST·MCP 모두 무인증이다 |
+| 입력 검증 | enum·참조는 Service가 막지만, 날짜·타임존 같은 쿼리 값은 형식 검사가 없다(잘못된 `tz`면 500) |
+| 마이그레이션 | 개발 워처(`scripts/prisma-sync.mjs`)가 스키마 변경을 **공유 RDS에 즉시** 적용한다. 여럿이 쓰는 DB면 `pnpm dev:server` + 의도적 `db:migrate`가 안전하다 |
+
+---
+
+## 9. 기술 스택
 
 | 계층 | 선택 | 이유 |
 |------|------|------|
-| 프론트 | React + Vite + TS (SWC) | 사용자 지정 |
-| 백엔드 | NestJS (:4000) | 사용자 지정 |
-| DB | **MySQL(AWS RDS) + Prisma** | 여러 머신·세션이 같은 보드를 공유(G5), 관리형 백업 |
-| 실시간 | **SSE** | 단방향 스트리밍이면 충분, WS보다 단순 |
-| 생성/연동 | **MCP 서버** | 최초 생성(G3)·다른 세션 연동(G4) 모두 담당 |
-| 와이어프레임 | **HTML 조각 + iframe sandbox** | 조회 전용(G2), 생성 용이 |
-
-> **Anthropic API 키 불필요** — 생성은 사용자 Claude Code 구독으로 이뤄지므로
-> 백엔드에 Agent SDK나 API 키 설정이 전혀 없다.
+| 프론트 | React + Vite + TS (SWC) | 대시보드 :5173, `/api` 프록시 |
+| 백엔드 | NestJS (:4000) | REST · SSE · MCP를 한 프로세스에 |
+| DB | MySQL(AWS RDS) + Prisma | 여러 머신·세션이 같은 보드를 공유(G5) |
+| 실시간 | SSE | 단방향이면 충분, WS보다 단순 |
+| 에이전트 연동 | MCP (Streamable HTTP) | 생성(G3)과 다른 세션 연동(G4)을 같은 툴로 |
+| 와이어프레임 | 화면별 HTML + `iframe sandbox="allow-scripts"` | lo-fi 인터랙션, 외부 리소스 금지 |
+| 요약 생성 | Claude Code CLI (`claude -p`) | 사용자 구독 사용, API 키 불필요 |
 
 ---
 
-## 10. 확정된 결정 사항
-
-- ✅ **모노레포**: **pnpm workspace** — `apps/web` + `apps/server` + `packages/shared`(타입 공유)
-- ✅ **와이어프레임 포맷**: **HTML 조각 + iframe sandbox** (조회 전용). 추후 `format` 필드로 확장 여지 유지
-
-- ✅ **생성 방식**: 터미널의 Claude Code 세션이 MCP write 툴로 적재 — **API 키 불필요**
-
-### 남은 결정 (구현 진행하며 확정)
-
-1. **MCP 트랜스포트**: NestJS에 `/mcp` 라우트로 붙일지, 별도 프로세스로 뺄지
-   → 우선 NestJS 내장(HTTP)으로 시작, 필요 시 분리
-2. **생성 프롬프트 관리**: 기획/와이어프레임/이슈분리 지침을 `CLAUDE.md` vs 슬래시 커맨드 중 어디에
-3. **인증**: 로컬 전용이라 무인증? 아니면 최소한의 로컬 토큰?
-
-## 11. 제안 디렉토리 구조 (pnpm workspace)
+## 10. 디렉터리 구조
 
 ```
 issue-board/
-├── pnpm-workspace.yaml
-├── package.json
-├── docs/
-│   └── ARCHITECTURE.md
-├── packages/
-│   └── shared/              # web ↔ server 공유 타입 (Plan, Issue, Job DTO 등)
-│       ├── package.json
-│       └── src/index.ts
+├── agent/
+│   ├── skills/              # ib-* 스킬 (원본) + ib-shared(공유 규격)
+│   └── CLAUDE.snippet.md
+├── docs/                    # ARCHITECTURE.md · PROJECT_OVERVIEW.md · 데모 스크린샷·시드
+├── packages/shared/         # web ↔ server 공유 타입·상수 (Plan, Issue, DesignTokens, enum …)
 └── apps/
-    ├── server/             # NestJS :4000
-    │   ├── prisma/schema.prisma
+    ├── server/              # NestJS :4000
+    │   ├── prisma/          # schema.prisma · migrations
+    │   ├── scripts/         # prisma-sync.mjs (스키마 워처)
     │   └── src/
-    │       ├── projects/   # Service 계층 (REST + MCP 공용)
-    │       ├── agent/      # Agent Runner (Claude Agent SDK)
-    │       ├── mcp/        # MCP 서버 (/mcp)
-    │       └── sse/        # Job 스트리밍
-    └── web/                # React + Vite + TS(SWC)
+    │       ├── projects/ applications/ plans/ issues/
+    │       ├── domains/ designs/ wireframes/   # 도메인별 controller + service
+    │       ├── activity/    # 활동 로그 · 추세 · 일일 요약(CLI · cron)
+    │       ├── events/      # SSE 이벤트 버스
+    │       ├── mcp/         # MCP 서버 (/mcp)
+    │       └── common/      # mappers · issue-key · optimistic-lock · project-refs
+    │                        # enum-guard · prisma-exception.filter · request-context
+    └── web/                 # React + Vite
         └── src/
-            ├── dashboard/
-            ├── wireframe/  # iframe sandbox 뷰어
-            └── api/
-```
+            ├── api/         # client(ApiError) · useBoardEvents(SSE) · drive · dailyReport
+            └── components/  # IssueBoard · IssueTable · IssueDrawer · PlanPanel · DomainView · Erd
+                             # Lifecycle · WireframeViewer · DesignSystem · Overview · Analytics
+                             # DailyActivity · DailyReport
 ```

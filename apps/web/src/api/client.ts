@@ -29,6 +29,18 @@ export class ApiError extends Error {
   }
 }
 
+/** 그사이 다른 곳(Claude 세션·다른 탭)이 먼저 고쳐 쓰기가 거부됐다(낙관적 잠금). */
+export const isConflict = (e: unknown): boolean =>
+  e instanceof ApiError && e.status === 409;
+
+/** 쓰기 실패를 사람에게 보여줄 문장으로. 충돌이면 무엇을 해야 하는지까지 말한다. */
+export function writeErrorMessage(e: unknown, what: string): string {
+  if (isConflict(e)) {
+    return `그사이 다른 곳(Claude 세션·다른 탭)에서 ${what}이(가) 수정돼 반영하지 못했습니다. 최신 내용을 불러왔으니 확인 후 다시 시도하세요.`;
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,

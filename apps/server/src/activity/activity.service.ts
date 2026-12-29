@@ -28,7 +28,7 @@ export interface RecordActivityInput {
   changes?: Record<string, FieldChange> | null;
 }
 
-const DEFAULT_TZ = 'Asia/Seoul';
+export const DEFAULT_TZ = 'Asia/Seoul';
 
 const EVENT_TYPE: Record<ActivityEntity, BoardEventType> = {
   project: 'project:updated',
@@ -313,7 +313,7 @@ function zonedDateStr(at: Date, tz: string): string {
 }
 
 /** 타임존 tz에서의 오늘 날짜 (YYYY-MM-DD) */
-function todayInTz(tz: string): string {
+export function todayInTz(tz: string): string {
   return zonedDateStr(new Date(), tz);
 }
 

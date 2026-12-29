@@ -5,6 +5,7 @@ import { ValidationPipe, Logger } from '@nestjs/common';
 import type { Request, Response, NextFunction } from 'express';
 import { AppModule } from './app.module';
 import { requestContext } from './common/request-context';
+import { PrismaExceptionFilter } from './common/prisma-exception.filter';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
@@ -17,6 +18,8 @@ async function bootstrap(): Promise<void> {
     const source = req.path.startsWith('/mcp') ? 'agent' : 'user';
     requestContext.run({ source }, () => next());
   });
+
+  app.useGlobalFilters(new PrismaExceptionFilter());
 
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, transform: true }),

@@ -3,6 +3,7 @@ import type { CreateWireframeDto, Wireframe } from '@issue-board/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityService } from '../activity/activity.service';
 import { parseScreens, toWireframe } from '../common/mappers';
+import { assertProjectRefs } from '../common/project-refs';
 
 /** content에서 `data-screen="..."` 값을 순서대로(중복 제거) 뽑는다. */
 export function extractScreenIds(content: string): string[] {
@@ -64,6 +65,9 @@ export class WireframesService {
   }
 
   async create(projectId: string, dto: CreateWireframeDto): Promise<Wireframe> {
+    await assertProjectRefs(this.prisma, projectId, {
+      applicationId: dto.applicationId,
+    });
     // 같은 (projectId, 앱, name)의 최신 버전 +1 (없으면 1). 앱이 다르면 같은 이름도 별개의 화면이다.
     // 앱을 생략하면 예전처럼 (projectId, name)의 최신 것을 이어받는다(그 앱도 상속).
     const latest = await this.prisma.wireframe.findFirst({

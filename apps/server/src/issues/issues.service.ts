@@ -13,12 +13,20 @@ import type {
   IssueLevel,
   IssueStatus,
 } from '@issue-board/shared';
-import { derivePriority } from '@issue-board/shared';
+import {
+  derivePriority,
+  ISSUE_LEVEL,
+  ISSUE_PRIORITY,
+  ISSUE_STATUS,
+  ISSUE_TYPE,
+} from '@issue-board/shared';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityService } from '../activity/activity.service';
 import { toIssue } from '../common/mappers';
 import { isRecordNotFound, versionConflict } from '../common/optimistic-lock';
+import { assertProjectRefs } from '../common/project-refs';
+import { assertEnum } from '../common/enum-guard';
 import { derivePrefix, formatKey, isIssueKey } from '../common/issue-key';
 import { WireframesService } from '../wireframes/wireframes.service';
 
@@ -187,6 +195,11 @@ export class IssuesService {
    * 실패해도 호출자의 write를 깨뜨리지 않는다 — 하위 이슈의 정당한 전이가
    * 상위 사정(기획 미확정 등)으로 실패하면 안 되기 때문이다.
    */
+  /** 외부(기획 삭제 등)에서 하위가 사라진 상위들의 상태를 다시 산출한다. */
+  async recomputeAncestors(parentIds: string[]): Promise<void> {
+    for (const parentId of parentIds) await this.rollUpAncestors(parentId);
+  }
+
   private async rollUpAncestors(startParentId: string | null): Promise<void> {
     const seen = new Set<string>(); // parentId 순환(잘못 세팅된 트리)에 갇히지 않도록
     let parentId = startParentId;
@@ -289,7 +302,22 @@ export class IssuesService {
   }
 
   async create(projectId: string, dto: CreateIssueDto): Promise<Issue> {
+    this.assertIssueEnums(dto);
     if (dto.screenId) await this.assertScreenExists(projectId, dto.screenId);
+    await assertProjectRefs(this.prisma, projectId, {
+      planId: dto.planId,
+      domainId: dto.domainId,
+      applicationId: dto.applicationId,
+    });
+    // 기획 확정 가드는 생성에도 적용된다 — 처음부터 in_progress/done으로 만들면
+    // 전이를 거치지 않으므로 update의 가드를 그대로 우회하게 된다.
+    if (dto.status === 'in_progress' || dto.status === 'done') {
+      await this.assertPlanApprovedFor({
+        id: '새 이슈',
+        planId: dto.planId ?? null,
+        key: null,
+      });
+    }
     const value = dto.value ?? 'medium';
     const effort = dto.effort ?? 'medium';
     // 우선순위는 value/effort에서 산출. 둘 다 없고 priority만 주면 그대로 존중.
@@ -401,11 +429,21 @@ export class IssuesService {
     );
   }
 
+  /** REST 입력도 MCP(zod)와 같은 값만 받는다 — enum-guard.ts 참고. */
+  private assertIssueEnums(dto: CreateIssueDto | UpdateIssueDto): void {
+    assertEnum('status', dto.status, ISSUE_STATUS);
+    assertEnum('type', dto.type, ISSUE_TYPE);
+    assertEnum('value', dto.value, ISSUE_LEVEL);
+    assertEnum('effort', dto.effort, ISSUE_LEVEL);
+    assertEnum('priority', dto.priority, ISSUE_PRIORITY);
+  }
+
   async update(
     id: string,
     dto: UpdateIssueDto,
     expectedVersion?: number,
   ): Promise<Issue> {
+    this.assertIssueEnums(dto);
     id = await this.resolveId(id);
     const current = await this.prisma.issue.findUnique({ where: { id } });
     if (!current) throw new NotFoundException(`Issue ${id} not found`);
@@ -422,6 +460,15 @@ export class IssuesService {
     if (dto.screenId && dto.screenId !== current.screenId) {
       await this.assertScreenExists(current.projectId, dto.screenId);
     }
+    // 바뀌는 참조만 검사한다 — 예전 데이터의 기존 연결 때문에 무관한 수정이 막히지 않도록.
+    await assertProjectRefs(this.prisma, current.projectId, {
+      planId: dto.planId !== current.planId ? dto.planId : undefined,
+      domainId: dto.domainId !== current.domainId ? dto.domainId : undefined,
+      applicationId:
+        dto.applicationId !== current.applicationId
+          ? dto.applicationId
+          : undefined,
+    });
     // 기획 확정 가드(예외 없음). MCP든 대시보드(REST)든 여기 한 곳에서 동일하게 막힌다.
     // 같은 호출에서 기획 연결도 바꾸면 **바뀐 뒤의 기획**으로 판정한다 — 옛 기획이
     // approved라는 이유로 미확정 기획의 이슈가 착수되거나, 그 반대가 되지 않도록.
@@ -527,5 +574,8 @@ export class IssuesService {
       action: 'deleted',
       title: row.title,
     });
+    // 하위가 하나 줄었으니 상위 상태를 다시 산출한다 — 생성 때와 대칭.
+    // (예: [done, in_progress] 중 진행 중 하위를 지우면 남은 하위가 전부 done → 상위도 done)
+    if (row.parentId) await this.rollUpAncestors(row.parentId);
   }
 }

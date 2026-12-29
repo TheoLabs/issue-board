@@ -2329,3 +2329,21 @@ code {
 .notice-close:hover {
   color: var(--text);
 }
+
+/* 기획 재동기화 신호 (Plan.needsSync) */
+.status-chip--sync {
+  margin-left: 6px;
+  color: var(--prio-high);
+  background: color-mix(in srgb, var(--prio-high) 12%, transparent);
+  border-color: color-mix(in srgb, var(--prio-high) 35%, transparent);
+}
+.plan-sync-banner {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--prio-high);
+  background: color-mix(in srgb, var(--prio-high) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--prio-high) 30%, transparent);
+}

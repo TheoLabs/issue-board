@@ -83,6 +83,8 @@ export function toPlan(row: PrismaPlan): Plan {
     status: row.status as PlanStatus,
     version: row.version,
     applicationId: row.applicationId,
+    needsSync: row.needsSync,
+    syncReason: row.syncReason,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   };
