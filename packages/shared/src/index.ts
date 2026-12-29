@@ -505,3 +505,25 @@ export interface BoardEvent {
   /** 변경 대상 엔티티 id (있는 경우) */
   entityId?: string;
 }
+
+// ---- 대시보드 대화 ----
+
+export interface ChatRequest {
+  message: string;
+  /** 이어서 대화할 CLI 세션. 없으면 새 대화 */
+  sessionId?: string | null;
+  /** 사용자가 보고 있는 화면 — "이 이슈" 같은 표현을 풀 때 쓴다 */
+  context?: {
+    applicationId?: string | null;
+    planId?: string | null;
+    issueId?: string | null;
+  };
+}
+
+/** 대화 응답 스트림(NDJSON)의 한 줄 */
+export type ChatEvent =
+  | { type: 'session'; sessionId: string }
+  | { type: 'text'; text: string }
+  | { type: 'tool'; name: string }
+  | { type: 'error'; message: string }
+  | { type: 'done' };

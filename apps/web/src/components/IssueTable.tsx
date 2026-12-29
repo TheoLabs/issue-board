@@ -56,6 +56,7 @@ export function IssueTable({
     return (
       <tr
         key={issue.id}
+        data-live={issue.id}
         className={`${selectedId === issue.id ? 'selected' : ''}${
           isChild ? ' child-row' : ''
         }`}

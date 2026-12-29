@@ -15,13 +15,13 @@
 |---|------|--------------------|
 | G1 | 산출물을 **영속화**하고 사람이 대시보드에서 다룬다 | MySQL(AWS RDS) + REST API |
 | G2 | 와이어프레임은 **클릭해 볼 수 있는 lo-fi** — 편집 대상이 아니라 재생성 대상 | 화면별 HTML을 버전으로 쌓고 `iframe sandbox`로 렌더 |
-| G3 | **생성 주체는 Claude Code 세션**(사용자 구독) | MCP write 툴로 적재. 서버에 API 키·Agent SDK 없음 |
+| G3 | **생성 주체는 Claude**(사용자 구독) — 터미널 세션 또는 대시보드 대화 | MCP write 툴로 적재. 대시보드 대화도 로컬 `claude` CLI를 쓴다. 서버에 API 키·Agent SDK 없음 |
 | G4 | **다른 세션**이 보드를 읽고 진행을 갱신한다 | 로컬 MCP 서버, `repoPath`(cwd)로 프로젝트 매칭 |
 | G5 | 앱은 로컬, 데이터는 **공유 DB** | 서버·웹은 로컬 프로세스, 저장소는 RDS 한 곳 |
 | G6 | **기획이 확정돼야 개발한다** | 서버가 착수 가드를 강제 (4-1) |
 
 **핵심 결정**: 이슈보드는 CRUD 앱이 아니라 **"프로젝트 컨텍스트의 공유 허브"**다. 생성은 항상
-Claude Code 세션이 하고, 웹은 시각화와 사람의 결정(확정·상태·체크)을 맡는다. 최초 생성이든
+Claude가 하고(터미널 세션 또는 대시보드 대화), 웹 화면은 시각화와 사람의 결정(확정·상태·체크·삭제)을 맡는다. 최초 생성이든
 이후 갱신이든 **"Claude Code → MCP → Service → DB"** 한 경로로 통일된다.
 
 ---
@@ -131,7 +131,8 @@ Service 한 곳에 있으므로 어느 경로로 쓰든 같은 규칙이 적용�
 
 ### 4-5. 이슈 키
 `<앱 접두사>-<앱별 순번>` (예: `CH-12`). 생성 트랜잭션 안에서 `Application.issueSeq`를
-원자적으로 증가시켜 발급하므로 동시에 만들어도 겹치지 않는다. 키는 부여 후 불변이다.
+원자적으로 증가시켜 발급하므로 동시에 만들어도 겹치지 않는다. 앱을 지웠다 같은 접두사로 다시
+만들어도 남아 있는 이슈의 최대 번호 다음부터 이어진다. 키는 부여 후 불변이다.
 MCP·REST의 이슈 참조는 cuid와 키를 모두 받는다.
 
 ### 4-6. 기획 개정 · 되돌리기 · 삭제
@@ -184,7 +185,13 @@ GET    /projects/:id/activity/daily/report      POST (재)생성 — 7장
 
 # 실시간
 GET    /events/stream      (SSE)
+
+# Claude와 대화 — 6-1
+POST   /projects/:id/chat  → NDJSON 스트림(ChatEvent)
 ```
+
+**접근 제한**: 인증이 없으므로 `127.0.0.1`에만 바인딩하고, 로컬이 아닌 `Host`·`Origin`은 403으로
+거부한다(`common/local-only.ts`). 웹은 Vite 프록시를 거치므로 CORS는 열지 않는다.
 
 **오류 매핑**: Prisma 오류는 전역 필터(`common/prisma-exception.filter.ts`)가 4xx로 바꾼다
 (FK 위반 → 400, 대상 없음 → 404, 유니크 위반 → 409). 그 밖의 DB 오류만 500이다.
@@ -229,6 +236,22 @@ GET    /events/stream      (SSE)
 
 공통 규약(cwd 매칭·draft/upsert·낙관적 잠금·완료 조건 `- [ ]`·코드 구현 금지)은
 `ib-shared/conventions.md` 한 곳에 둔다.
+
+### 6-1. 대시보드 대화
+
+`ChatService`가 로컬 `claude` CLI를 headless로 실행하고 답변을 NDJSON으로 흘려보낸다. 권한은
+**보고 있는 프로젝트의 보드뿐**이며, 프롬프트가 아니라 서버가 강제한다.
+
+- 내장 도구(파일·셸·웹)와 사용자 설정·훅을 끄고, MCP는 `/mcp/chat/:projectId` 하나만 붙인다.
+- 이 엔드포인트는 `McpService`의 툴 구현을 그대로 쓰되 **허용 목록**(`CHAT_TOOLS`)만 등록한다.
+  삭제가 없고 `update_plan`에 `status`가 없다 — 기획 확정은 착수 게이트(4-1)라 사람이 누른다.
+- 인자의 id가 다른 프로젝트 것이면 거부한다.
+- 목록은 본문 없이 준다(`get_board_overview`, `list_issues`). 작성 규격은 `get_guide`가
+  `agent/skills` 문서를 그대로 읽어 준다.
+- 4장의 규칙은 같은 Service를 거치므로 똑같이 적용된다. 기획을 고치면 Claude가 어긋난 이슈를
+  보여주고, 사용자가 동의한 것만 고친다.
+- 대화 기록은 브라우저(localStorage)에, 이어 쓰는 세션은 이 컴퓨터의 CLI에 있다. DB에는 없다.
+- 밖에서 바뀐 내용이 들어오면 달라진 문단·행만 반짝인다(`apps/web/src/shimmer.ts`).
 
 ---
 

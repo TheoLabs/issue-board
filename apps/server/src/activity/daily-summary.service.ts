@@ -12,14 +12,11 @@ import type {
 import type { DailySummary as PrismaDailySummary } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityService } from './activity.service';
+import { augmentedPath, CLI_BIN, CLI_MODEL } from '../common/claude-cli';
 
 const DEFAULT_TZ = 'Asia/Seoul';
 /** claude CLI 호출 타임아웃 (기본 2분) */
 const CLI_TIMEOUT_MS = Number(process.env.CLAUDE_CLI_TIMEOUT_MS ?? 120_000);
-/** claude 실행 경로 (PATH에 없을 수 있어 override 허용) */
-const CLI_BIN = process.env.CLAUDE_CLI_PATH ?? 'claude';
-/** 지정 시 --model 로 전달 (미지정이면 CLI 기본 모델) */
-const CLI_MODEL = process.env.CLAUDE_MODEL ?? '';
 
 const ENTITY_LABEL: Record<ActivityEntity, string> = {
   plan: '기획',
@@ -632,24 +629,6 @@ const FALLBACK_TEMPLATE = [
   '### 4. 이슈 및 위험 요인',
   '(status=blocked 이슈 현황만. 없으면 "특이사항 없음".)',
 ].join('\n');
-
-/**
- * spawn용 PATH 보강. nest(GUI/watch)로 뜬 서버 프로세스엔 ~/.local/bin 등이 빠져
- * `spawn claude ENOENT`가 나기 쉽다. claude가 흔히 설치되는 경로들을 앞에 붙인다.
- */
-function augmentedPath(): string {
-  const home = process.env.HOME ?? '';
-  const extra = [
-    `${home}/.local/bin`,
-    `${home}/.bun/bin`,
-    `${home}/.npm-global/bin`,
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-    '/usr/bin',
-  ].filter(Boolean);
-  const current = (process.env.PATH ?? '').split(':').filter(Boolean);
-  return [...new Set([...extra, ...current])].join(':');
-}
 
 /** 타임존 tz에서의 오늘 (YYYY-MM-DD) */
 function todayInTz(tz: string): string {

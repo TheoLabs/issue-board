@@ -58,6 +58,8 @@ export function IssueBoard({
             {column.map((issue) => (
               <div
                 key={issue.id}
+                data-live={issue.id}
+                data-live-state={issue.status}
                 className={`issue-card prio-${issue.priority}${
                   selectedId === issue.id ? ' selected' : ''
                 }`}

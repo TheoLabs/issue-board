@@ -14,6 +14,8 @@ import type {
   DailyActivityPoint,
   UpdateIssueDto,
   UpdatePlanDto,
+  ChatEvent,
+  ChatRequest,
 } from '@issue-board/shared';
 
 const BASE = '/api';
@@ -47,25 +49,60 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     // init.headers(예: If-Match)를 병합하되 Content-Type이 덮이지 않도록 마지막에 둔다
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   });
-  if (!res.ok) {
-    const text = await res.text().catch(() => res.statusText);
-    // 서버(Nest)는 { message, error, statusCode } 형태로 준다. 사람에게 보여줄 수 있게
-    // message만 꺼내고, 아니면 원문을 그대로 쓴다.
-    let message = text;
-    try {
-      const body = JSON.parse(text) as { message?: string | string[] };
-      if (body.message) {
-        message = Array.isArray(body.message)
-          ? body.message.join(', ')
-          : body.message;
-      }
-    } catch {
-      /* JSON이 아니면 원문 사용 */
-    }
-    throw new ApiError(message || `${res.status} ${res.statusText}`, res.status);
-  }
+  if (!res.ok) throw await toApiError(res);
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
+}
+
+async function toApiError(res: Response): Promise<ApiError> {
+  const text = await res.text().catch(() => res.statusText);
+  // 서버(Nest)는 { message, error, statusCode } 형태로 준다. 사람에게 보여줄 수 있게
+  // message만 꺼내고, 아니면 원문을 그대로 쓴다.
+  let message = text;
+  try {
+    const body = JSON.parse(text) as { message?: string | string[] };
+    if (body.message) {
+      message = Array.isArray(body.message)
+        ? body.message.join(', ')
+        : body.message;
+    }
+  } catch {
+    /* JSON이 아니면 원문 사용 */
+  }
+  return new ApiError(message || `${res.status} ${res.statusText}`, res.status);
+}
+
+/** Claude와 대화 한 턴. 응답(NDJSON)을 도착하는 대로 onEvent로 넘긴다. */
+export async function streamChat(
+  projectId: string,
+  body: ChatRequest,
+  onEvent: (event: ChatEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`${BASE}/projects/${projectId}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) throw await toApiError(res);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  let done = false;
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += chunk.value;
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line) continue;
+      const event = JSON.parse(line) as ChatEvent;
+      if (event.type === 'done') done = true;
+      onEvent(event);
+    }
+  }
+  if (!done) throw new Error('서버 연결이 끊겨 답변이 중간에 멈췄습니다.');
 }
 
 export const api = {

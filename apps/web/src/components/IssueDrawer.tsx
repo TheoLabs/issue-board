@@ -75,7 +75,7 @@ export function IssueDrawer({
           </button>
         </header>
 
-        <h2 className="drawer-title">{issue.title}</h2>
+        <h2 className="drawer-title" data-live={`${issue.id}:title`}>{issue.title}</h2>
 
         <div className="drawer-row">
           <label>상태</label>
@@ -183,7 +183,7 @@ export function IssueDrawer({
           </div>
         )}
 
-        <div className="drawer-body">
+        <div className="drawer-body" data-live-doc={issue.id}>
           <Markdown onCheckboxToggle={onToggleCheckbox}>{issue.body}</Markdown>
         </div>
       </aside>

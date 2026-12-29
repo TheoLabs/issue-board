@@ -2347,3 +2347,176 @@ code {
   background: color-mix(in srgb, var(--prio-high) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--prio-high) 30%, transparent);
 }
+
+/* Claude와 대화 — 본문 옆에 붙는 패널. 이슈 드로어(z-index 21)는 왼쪽으로 비켜 함께 보인다. */
+.app--chat {
+  grid-template-columns: 240px minmax(0, 1fr) 400px;
+}
+.app--chat .drawer {
+  right: 400px;
+}
+.app--chat .drawer-scrim {
+  right: 400px;
+}
+.chat {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-width: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+}
+.chat[hidden] {
+  display: none;
+}
+.chat button {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.chat button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.chat button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.chat-head strong {
+  flex: 1;
+}
+.chat-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.chat-msg {
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.chat-msg--user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  white-space: pre-wrap;
+}
+.chat-msg .markdown table {
+  display: block;
+  overflow-x: auto;
+}
+.chat-tools,
+.chat-live {
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-error {
+  color: var(--prio-high);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.chat-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+.chat-form textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.chat-open {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 10;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+}
+@media (max-width: 1100px) {
+  .app--chat {
+    grid-template-columns: 240px 1fr;
+  }
+  .app--chat .chat {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(400px, 100vw);
+    z-index: 30;
+  }
+  .app--chat .drawer,
+  .app--chat .drawer-scrim {
+    right: 0;
+  }
+}
+
+/* 밖에서 바뀐 내용이 들어올 때 (shimmer.ts): 새 글이 떠오르며 빛이 한 번 지나간다. */
+[data-shimmer] {
+  background-image: linear-gradient(
+    100deg,
+    transparent 35%,
+    color-mix(in srgb, var(--accent) 38%, transparent) 50%,
+    transparent 65%
+  );
+  background-size: 300% 100%;
+  background-repeat: no-repeat;
+  border-radius: 4px;
+  animation:
+    shimmer-sweep 1.4s ease-out var(--shimmer-delay, 0ms) both,
+    shimmer-in 0.6s ease-out var(--shimmer-delay, 0ms) both;
+}
+@keyframes shimmer-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+@keyframes shimmer-in {
+  from {
+    opacity: 0.15;
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-shimmer] {
+    animation: none;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+}

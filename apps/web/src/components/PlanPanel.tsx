@@ -184,7 +184,7 @@ export function PlanPanel({
         </button>
 
         <div className="plan-page-head">
-          <h2>{openPlan.title}</h2>
+          <h2 data-live={`${openPlan.id}:title`}>{openPlan.title}</h2>
           <div className="plan-page-controls">
             <div className="plan-status-ctl">
               <label>상태</label>
@@ -235,13 +235,13 @@ export function PlanPanel({
         {openPlan.needsSync && (
           <div className="plan-sync-banner" role="status">
             <strong>이슈 재동기화 필요</strong> — {openPlan.syncReason}. 진행 중인
-            이슈는 그대로 두었습니다. Claude Code에서 <code>/ib-sync</code>를 실행해
-            이슈를 이 기획에 다시 맞추세요.
+            이슈는 그대로 두었습니다. "Claude와 대화"에서 이슈를 맞춰 달라고 하거나,
+            터미널의 Claude Code에서 <code>/ib-sync</code>를 실행하세요.
           </div>
         )}
 
         <div className="plan-doc">
-          <div className="plan-page-body">
+          <div className="plan-page-body" data-live-doc={`${openPlan.id}:${selected}`}>
             <Markdown>{content}</Markdown>
           </div>
           {toc.length > 1 && (
@@ -295,6 +295,7 @@ export function PlanPanel({
             {visible.map((p) => (
               <tr
                 key={p.id}
+                data-live={p.id}
                 className={openId === p.id ? 'selected' : ''}
                 onClick={() => onOpen(p.id)}
               >

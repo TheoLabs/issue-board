@@ -1,6 +1,7 @@
-import { All, Controller, Req, Res } from '@nestjs/common';
+import { All, Controller, Param, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { McpService } from './mcp.service';
 
 /**
@@ -16,7 +17,24 @@ export class McpController {
 
   @All()
   async handle(@Req() req: Request, @Res() res: Response): Promise<void> {
-    const server = this.mcp.createServer();
+    await this.serve(this.mcp.createServer(), req, res);
+  }
+
+  /** 대시보드 대화(ChatService) 전용 — 한 프로젝트로 고정되고 삭제·기획 확정이 없다. */
+  @All('chat/:projectId')
+  async handleChat(
+    @Param('projectId') projectId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    await this.serve(this.mcp.createChatServer(projectId), req, res);
+  }
+
+  private async serve(
+    server: McpServer,
+    req: Request,
+    res: Response,
+  ): Promise<void> {
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // stateless
     });

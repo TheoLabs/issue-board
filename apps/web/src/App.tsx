@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import type {
   Project,
@@ -35,6 +35,8 @@ import { Overview } from './components/Overview';
 import { DailyReport } from './components/DailyReport';
 import { Erd } from './components/Erd';
 import { PlanPanel } from './components/PlanPanel';
+import { ChatPanel } from './components/ChatPanel';
+import { captureLive, shimmerChanges, type LiveSnapshot } from './shimmer';
 
 /** SSE 이벤트를 모으는 시간. 연속 쓰기 한 묶음을 한 번의 리로드로 합친다. */
 const EVENT_RELOAD_DEBOUNCE_MS = 300;
@@ -87,6 +89,15 @@ function toggleChecklistLine(body: string, index: number): string {
   return lines.join('\n');
 }
 
+const PROJECT_STORAGE_KEY = 'issue-board:project';
+function readSavedProject(): string | null {
+  try {
+    return localStorage.getItem(PROJECT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const [theme, toggleTheme] = useTheme();
   const [projects, setProjects] = useState<Project[]>([]);
@@ -101,6 +112,7 @@ export function App() {
   const [activeDomainId, setActiveDomainId] = useState<string | null>(null);
   // 서버가 거부한 동작의 사유를 띄우는 알림 (기획 확정 가드 등)
   const [notice, setNotice] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
   const [domainView, setDomainView] = useState<'table' | 'erd'>('table');
   const [issueView, setIssueView] = useState<'kanban' | 'table'>('table');
   // 라우팅: 탭·기획 상세는 URL 경로, 이슈 상세 드로어는 ?issue= 쿼리에서 파생
@@ -131,9 +143,22 @@ export function App() {
   useEffect(() => {
     api.listProjects().then((p) => {
       setProjects(p);
-      if (p.length > 0) setSelectedId((cur) => cur ?? p[0].id);
+      if (p.length === 0) return;
+      const saved = readSavedProject();
+      const initial = p.find((x) => x.id === saved) ?? p[0];
+      setSelectedId((cur) => cur ?? initial.id);
     });
   }, []);
+
+  // 탭·기획으로 이동하면 URL에서 ?project=가 빠진다. 새로고침해도 보던 프로젝트로 돌아오게 기억한다.
+  useEffect(() => {
+    if (!selectedId) return;
+    try {
+      localStorage.setItem(PROJECT_STORAGE_KEY, selectedId);
+    } catch {
+      /* ignore */
+    }
+  }, [selectedId]);
 
   // 딥링크 수신: URL의 ?project=<id> 가 유효하면 그 프로젝트를 선택한다.
   // (보고서의 '점검 필요' 딥링크로 진입 시 올바른 프로젝트로 전환되게 함)
@@ -147,6 +172,14 @@ export function App() {
   // 응답이 늦게 오거나, 연속 이벤트로 겹친 로드의 옛 응답이 나중에 오면 화면(과 version)을
   // 옛 상태로 덮어쓴다. 가장 마지막에 보낸 요청의 응답만 반영한다.
   const loadSeq = useRef(0);
+  // 같은 프로젝트를 다시 받았을 때만 바뀐 곳을 반짝인다(첫 로드·프로젝트 전환 제외).
+  const loadedProject = useRef<string | null>(null);
+  const beforeReload = useRef<LiveSnapshot | null>(null);
+  useLayoutEffect(() => {
+    if (!beforeReload.current) return;
+    shimmerChanges(beforeReload.current);
+    beforeReload.current = null;
+  });
   const loadProject = useCallback((projectId: string) => {
     const seq = ++loadSeq.current;
     Promise.all([
@@ -159,6 +192,10 @@ export function App() {
     ])
       .then(([apps, pl, is, wf, dm, ds]) => {
         if (seq !== loadSeq.current) return; // 더 새 요청이 있다 — 이 응답은 낡았다
+        if (loadedProject.current === projectId) {
+          beforeReload.current = captureLive();
+        }
+        loadedProject.current = projectId;
         setApplications(apps);
         // 선택 앱 유지: 현재 선택이 이 프로젝트 앱에 있으면 그대로(같은 프로젝트 리로드),
         // 아니면 저장값 → 첫 앱 순으로. 다른 프로젝트 id는 apps에 없어 자연히 리셋된다.
@@ -537,7 +574,7 @@ export function App() {
     })();
 
   return (
-    <div className="app">
+    <div className={chatOpen && selectedId ? 'app app--chat' : 'app'}>
       {notice && (
         <div className="notice" role="alert">
           <span>{notice}</span>
@@ -994,6 +1031,25 @@ export function App() {
           </>
         )}
       </main>
+
+      {selectedId && (
+        <ChatPanel
+          key={selectedId}
+          projectId={selectedId}
+          open={chatOpen}
+          onClose={() => setChatOpen(false)}
+          context={{
+            applicationId: appActive ? selectedAppId : null,
+            planId: routePlanId,
+            issueId: selectedIssueId,
+          }}
+        />
+      )}
+      {selectedId && !chatOpen && (
+        <button className="chat-open" onClick={() => setChatOpen(true)}>
+          Claude와 대화
+        </button>
+      )}
 
       {selectedIssue && (
         <IssueDrawer

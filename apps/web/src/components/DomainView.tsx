@@ -29,7 +29,7 @@ export function DomainView({
       </div>
       {domain.description && <p className="domain-desc">{domain.description}</p>}
 
-      <div className="table-scroll">
+      <div className="table-scroll" data-live-doc={domain.id}>
         <table className="domain-table">
           <thead>
             <tr>
