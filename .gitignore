@@ -28,3 +28,6 @@ npm-debug.log*
 
 # db
 issue-board.db
+
+# Claude Code 작업용 worktree (별도 체크아웃이라 추적하지 않는다)
+.claude/worktrees/
