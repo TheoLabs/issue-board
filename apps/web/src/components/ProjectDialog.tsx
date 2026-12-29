@@ -67,16 +67,20 @@ export function ProjectDialog({
           설명
           <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </label>
-        <label className="field">
-          코드 폴더 경로
-          <input
-            value={repoPath}
-            maxLength={191}
-            placeholder="/Users/me/my-app"
-            onChange={(e) => setRepoPath(e.target.value)}
-          />
-          <small>터미널의 Claude Code가 이 폴더에서 이 프로젝트를 찾습니다. 비워 둬도 됩니다.</small>
-        </label>
+        {project && (
+          <label className="field">
+            코드 폴더 경로
+            <input
+              value={repoPath}
+              maxLength={191}
+              placeholder="/Users/me/my-app"
+              onChange={(e) => setRepoPath(e.target.value)}
+            />
+            <small>
+              터미널의 Claude Code가 이 폴더에서 이 프로젝트를 찾습니다. 웹에서만 쓰면 비워 두세요.
+            </small>
+          </label>
+        )}
         {error && (
           <p className="form-error" role="alert">
             {error}
