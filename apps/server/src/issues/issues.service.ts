@@ -352,7 +352,23 @@ export class IssuesService {
           data: { issuePrefix: prefix },
         });
       }
-      const number = app.issueSeq;
+      // 앱을 지웠다 같은 접두사로 다시 만들거나 접두사를 되돌리면, 카운터보다 큰 번호의
+      // 이슈가 이미 남아 있을 수 있다. 그대로 쓰면 유니크 위반으로 롤백되고 카운터도
+      // 되돌아가 재시도해도 계속 실패하므로, 기존 최대 번호 다음으로 건너뛴다.
+      const used = await tx.issue.aggregate({
+        where: {
+          projectId,
+          OR: [{ applicationId: appId }, { key: { startsWith: `${prefix}-` } }],
+        },
+        _max: { number: true },
+      });
+      const number = Math.max(app.issueSeq, (used._max.number ?? 0) + 1);
+      if (number !== app.issueSeq) {
+        await tx.application.update({
+          where: { id: appId },
+          data: { issueSeq: number },
+        });
+      }
       return tx.issue.create({
         data: {
           projectId,
