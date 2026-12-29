@@ -5,8 +5,8 @@ import { Markdown } from './Markdown';
 const same = (a: Doc, b: Doc) => a.title === b.title && a.body === b.body;
 
 /**
- * 마크다운 원문 편집기. 평소에는 화면에서 바로 고치고(EditableDoc), 원문을 직접 다루고 싶을 때나
- * 같은 곳을 다른 쪽도 고쳐 어느 내용을 살릴지 골라야 할 때 쓴다.
+ * 충돌 해결용 편집기. 평소에는 화면에서 바로 고친다(EditableDoc). 같은 곳을 다른 쪽도 고쳐
+ * 어느 내용을 살릴지 골라야 할 때만 자동으로 열린다.
  * 쓰던 내용은 브라우저에 남겨 탭을 옮기거나 창을 닫아도 이어 쓸 수 있다.
  */
 export function DocEditor({

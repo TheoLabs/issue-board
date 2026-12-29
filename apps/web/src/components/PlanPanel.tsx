@@ -284,15 +284,6 @@ export function PlanPanel({
             >
               📌 버전 저장
             </button>
-            {selected === CURRENT && (
-              <button
-                className="link-btn"
-                title="마크다운 원문을 직접 편집합니다"
-                onClick={() => setEditingId(openPlan.id)}
-              >
-                마크다운
-              </button>
-            )}
             <button className="danger-btn" onClick={() => onDelete(openPlan)}>
               삭제
             </button>

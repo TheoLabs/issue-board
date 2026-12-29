@@ -131,13 +131,6 @@ export function IssueDrawer({
             {title}
             <div className="drawer-tools">
               {status}
-              <button
-                className="text-btn"
-                title="마크다운 원문을 직접 편집합니다"
-                onClick={() => setEditing(true)}
-              >
-                마크다운
-              </button>
               <button className="danger-btn" onClick={onDelete}>
                 삭제
               </button>
