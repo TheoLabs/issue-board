@@ -7,13 +7,14 @@ import { Prisma } from '@prisma/client';
  */
 export function versionConflict(
   entity: string,
-  expected: number,
+  expected?: number,
   actual?: number,
 ): ConflictException {
   const got = actual === undefined ? '' : `, 현재 ${actual}`;
+  const versions = expected === undefined ? '' : ` (기대 ${expected}${got})`;
   return new ConflictException(
-    `Version conflict: ${entity}이(가) 그사이 다른 곳(대시보드·다른 세션)에서 수정됐습니다 ` +
-      `(기대 ${expected}${got}). 최신 내용을 다시 읽고, 그 변경을 보존하도록 병합한 뒤 ` +
+    `Version conflict: ${entity}이(가) 그사이 다른 곳(대시보드·다른 세션)에서 수정됐습니다` +
+      `${versions}. 최신 내용을 다시 읽고, 그 변경을 보존하도록 병합한 뒤 ` +
       `새 version으로 다시 시도하세요. 덮어쓰지 마세요.`,
   );
 }

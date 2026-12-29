@@ -7,15 +7,18 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@issue-board/shared": "workspace:*",
+    "@milkdown/crepe": "^7.28.1",
+    "@milkdown/kit": "^7.28.1",
     "mermaid": "^11.4.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "^7.1.1",
     "react-markdown": "^9.0.1",
+    "react-router-dom": "^7.1.1",
     "remark-gfm": "^4.0.0"
   },
   "devDependencies": {

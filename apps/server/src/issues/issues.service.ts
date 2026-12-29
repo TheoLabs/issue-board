@@ -27,6 +27,7 @@ import { toIssue } from '../common/mappers';
 import { isRecordNotFound, versionConflict } from '../common/optimistic-lock';
 import { assertProjectRefs } from '../common/project-refs';
 import { assertEnum } from '../common/enum-guard';
+import { requiredText } from '../common/text-guard';
 import { derivePrefix, formatKey, isIssueKey } from '../common/issue-key';
 import { WireframesService } from '../wireframes/wireframes.service';
 
@@ -447,6 +448,7 @@ export class IssuesService {
 
   /** REST 입력도 MCP(zod)와 같은 값만 받는다 — enum-guard.ts 참고. */
   private assertIssueEnums(dto: CreateIssueDto | UpdateIssueDto): void {
+    requiredText('이슈 제목', dto.title, 500);
     assertEnum('status', dto.status, ISSUE_STATUS);
     assertEnum('type', dto.type, ISSUE_TYPE);
     assertEnum('value', dto.value, ISSUE_LEVEL);

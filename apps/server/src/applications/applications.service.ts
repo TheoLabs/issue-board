@@ -1,13 +1,20 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { Application, UpsertApplicationDto } from '@issue-board/shared';
+import type {
+  Application,
+  CreateApplicationDto,
+  UpdateApplicationDto,
+  UpsertApplicationDto,
+} from '@issue-board/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventsService } from '../events/events.service';
 import { toApplication } from '../common/mappers';
 import { derivePrefix } from '../common/issue-key';
+import { optionalText, requiredText } from '../common/text-guard';
 
 /**
  * 애플리케이션(전달 표면) — 한 프로젝트 안의 앱 단위(예: 추노앱, 백오피스).
@@ -80,6 +87,44 @@ export class ApplicationsService {
     return toApplication(row);
   }
 
+  /** 대시보드에서 추가. upsert와 달리 기존 앱을 덮어쓰지 않도록 겹치지 않는 key를 만든다. */
+  async create(
+    projectId: string,
+    dto: CreateApplicationDto,
+  ): Promise<Application> {
+    const name = requiredText('앱 이름', dto.name ?? '');
+    const used = new Set(
+      (await this.listByProject(projectId)).map((a) => a.key),
+    );
+    const base =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'app';
+    let key = base;
+    for (let n = 2; used.has(key); n++) key = `${base}-${n}`;
+    return this.upsert(projectId, {
+      key,
+      name,
+      description: optionalText(dto.description) ?? undefined,
+      issuePrefix: checkPrefix(dto.issuePrefix),
+    });
+  }
+
+  /** 접두사를 바꿔도 이미 발급된 이슈 키는 그대로다(새 이슈부터 적용). */
+  async update(id: string, dto: UpdateApplicationDto): Promise<Application> {
+    const current = await this.get(id);
+    return this.upsert(current.projectId, {
+      key: current.key,
+      name: requiredText('앱 이름', dto.name) ?? current.name,
+      description:
+        (dto.description === undefined
+          ? current.description
+          : optionalText(dto.description)) ?? undefined,
+      issuePrefix: checkPrefix(dto.issuePrefix),
+    });
+  }
+
   async remove(id: string): Promise<void> {
     const row = await this.prisma.application.findUnique({ where: { id } });
     if (!row) throw new NotFoundException(`Application ${id} not found`);
@@ -117,4 +162,14 @@ export class ApplicationsService {
       apps.map((a) => a.issuePrefix).filter((p): p is string => Boolean(p)),
     );
   }
+}
+
+function checkPrefix(value: string | undefined): string | undefined {
+  const prefix = optionalText(value)?.toUpperCase();
+  if (prefix && !/^[A-Z][A-Z0-9]{1,5}$/.test(prefix)) {
+    throw new BadRequestException(
+      '이슈 키 접두사는 영문으로 시작하는 2~6자의 영문·숫자여야 합니다.',
+    );
+  }
+  return prefix;
 }

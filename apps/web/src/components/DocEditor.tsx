@@ -1,32 +1,12 @@
 import { useEffect, useState } from 'react';
+import { clearDraft, readDraft, writeDraft, type Doc, type Draft } from '../draft';
 import { Markdown } from './Markdown';
 
-interface Doc {
-  title: string;
-  body: string;
-}
-/** base = 편집을 시작할 때의 내용. 지금 저장된 내용과 다르면 그사이 누가 고친 것이다. */
-interface Draft extends Doc {
-  base: Doc;
-}
-
 const same = (a: Doc, b: Doc) => a.title === b.title && a.body === b.body;
-const draftKey = (id: string) => `ib.draft.${id}`;
-
-function readDraft(id: string): Draft | null {
-  try {
-    const raw = localStorage.getItem(draftKey(id));
-    return raw ? (JSON.parse(raw) as Draft) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** 저장하지 않고 떠난 편집 내용이 있는지. "이어서 수정"으로 알려준다. */
-export const hasDraft = (id: string): boolean => readDraft(id) !== null;
 
 /**
- * 제목·본문(마크다운) 편집기. 기획과 이슈가 함께 쓴다.
+ * 마크다운 원문 편집기. 평소에는 화면에서 바로 고치고(EditableDoc), 원문을 직접 다루고 싶을 때나
+ * 같은 곳을 다른 쪽도 고쳐 어느 내용을 살릴지 골라야 할 때 쓴다.
  * 쓰던 내용은 브라우저에 남겨 탭을 옮기거나 창을 닫아도 이어 쓸 수 있다.
  */
 export function DocEditor({
@@ -58,16 +38,12 @@ export function DocEditor({
   const conflict = !same(draft.base, saved);
 
   useEffect(() => {
-    try {
-      if (dirty) localStorage.setItem(draftKey(id), JSON.stringify(draft));
-      else localStorage.removeItem(draftKey(id));
-    } catch {
-      /* 저장 공간이 없어도 편집은 계속된다 */
-    }
+    if (dirty) writeDraft(id, draft);
+    else clearDraft(id);
   }, [id, draft, dirty]);
 
   const close = () => {
-    localStorage.removeItem(draftKey(id));
+    clearDraft(id);
     onClose();
   };
 

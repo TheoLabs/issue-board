@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Plan, PlanVersion, PlanStatus } from '@issue-board/shared';
 import { PLAN_STATUS } from '@issue-board/shared';
 import { api, writeErrorMessage } from '../api/client';
 import { Markdown } from './Markdown';
 import { Select } from './Select';
-import { DocEditor, hasDraft } from './DocEditor';
+import { DocEditor } from './DocEditor';
+import { EditableDoc } from './EditableDoc';
 
 /** 마크다운에서 h2(## ) 섹션 목차 추출 (Markdown의 sec-N id와 순서 일치) */
 function extractToc(md: string): { id: string; text: string }[] {
@@ -39,6 +41,13 @@ const STATUS_TONE: Record<PlanStatus, string> = {
   archived: 'tone-neutral',
 };
 
+/** 편집 중인 글을 렌더가 끝난 뒤 바깥 상태로 올린다. */
+function Sync({ value, onChange }: { value: string; onChange: (v: string | null) => void }) {
+  useEffect(() => onChange(value), [value, onChange]);
+  useEffect(() => () => onChange(null), [onChange]);
+  return null;
+}
+
 /** 본문 최상단 H1(제목)은 헤더 제목과 중복되므로 제거 */
 const stripLeadingH1 = (md: string) => md.replace(/^\s*#\s+.*(?:\r?\n)+/, '');
 
@@ -55,6 +64,9 @@ export function PlanPanel({
   onClose,
   onChanged,
   onError,
+  onCreate,
+  onDelete,
+  createdId,
 }: {
   plans: Plan[];
   openPlanId: string | null;
@@ -63,6 +75,10 @@ export function PlanPanel({
   onChanged: () => void;
   /** 쓰기 실패(확정 충돌 등)를 사용자에게 알린다. */
   onError: (message: string) => void;
+  onCreate: () => void;
+  onDelete: (plan: Plan) => void;
+  /** 방금 만든 기획 — 제목부터 쓰도록 선택해 둔다 */
+  createdId: string | null;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [versions, setVersions] = useState<PlanVersion[]>([]);
@@ -74,6 +90,8 @@ export function PlanPanel({
   const openPlan = plans.find((p) => p.id === openPlanId) ?? null;
   const openId = openPlan?.id ?? null;
 
+  useEffect(() => setSelected(CURRENT), [openId]);
+
   useEffect(() => {
     if (!openId) {
       setVersions([]);
@@ -83,7 +101,6 @@ export function PlanPanel({
     api.listPlanVersions(openId).then((vs) => {
       if (!cancelled) {
         setVersions(vs);
-        setSelected(CURRENT);
       }
     });
     return () => {
@@ -96,7 +113,11 @@ export function PlanPanel({
     shownVersion?.content ?? openPlan?.content ?? '',
   );
 
-  const toc = useMemo(() => extractToc(content), [content]);
+  // 작업본은 쓰는 동안 바뀐다. 목차가 따라오도록 편집 중인 글에서 뽑는다.
+  const [liveMarkdown, setLiveMarkdown] = useState<string | null>(null);
+  const tocSource =
+    selected === CURRENT ? (liveMarkdown ?? content) : content;
+  const toc = useMemo(() => extractToc(tocSource), [tocSource]);
   const [activeSec, setActiveSec] = useState<string | null>(null);
 
   // 스크롤 연동: "읽는 기준선"을 문서 끝으로 갈수록 아래로 내려, 하단 여백 없이도
@@ -211,14 +232,14 @@ export function PlanPanel({
 
   // 상세는 별도 전체 페이지로 (목록 대신 표시)
   if (openPlan) {
-    return (
+    const layout = (titleNode: ReactNode, bodyNode: ReactNode, status: ReactNode) => (
       <div className="plan-page">
         <button className="back-btn" onClick={onClose}>
           ← 기획 목록
         </button>
 
         <div className="plan-page-head">
-          <h2 data-live={`${openPlan.id}:title`}>{openPlan.title}</h2>
+          {titleNode}
           <div className="plan-page-controls">
             <div className="plan-status-ctl">
               <label>상태</label>
@@ -251,14 +272,6 @@ export function PlanPanel({
                 ]}
               />
             </div>
-            {selected === CURRENT && (
-              <button
-                className="link-btn"
-                onClick={() => setEditingId(openPlan.id)}
-              >
-                {hasDraft(openPlan.id) ? '이어서 수정' : '수정'}
-              </button>
-            )}
             <button
               className="link-btn snapshot-btn"
               onClick={saveSnapshot}
@@ -271,6 +284,19 @@ export function PlanPanel({
             >
               📌 버전 저장
             </button>
+            {selected === CURRENT && (
+              <button
+                className="link-btn"
+                title="마크다운 원문을 직접 편집합니다"
+                onClick={() => setEditingId(openPlan.id)}
+              >
+                마크다운
+              </button>
+            )}
+            <button className="danger-btn" onClick={() => onDelete(openPlan)}>
+              삭제
+            </button>
+            {status}
           </div>
         </div>
 
@@ -283,9 +309,7 @@ export function PlanPanel({
         )}
 
         <div className="plan-doc">
-          <div className="plan-page-body" data-live-doc={`${openPlan.id}:${selected}`}>
-            <Markdown>{content}</Markdown>
-          </div>
+          <div className="plan-page-body">{bodyNode}</div>
           {toc.length > 1 && (
             <nav className="toc">
               <div className="toc-title">목차</div>
@@ -306,11 +330,46 @@ export function PlanPanel({
         </div>
       </div>
     );
+    if (selected !== CURRENT) {
+      return layout(
+        <h2>{shownVersion?.title ?? openPlan.title}</h2>,
+        <Markdown>{content}</Markdown>,
+        <span className="save-status">지난 버전은 볼 수만 있습니다</span>,
+      );
+    }
+    return (
+      <EditableDoc
+        key={openPlan.id}
+        id={openPlan.id}
+        title={openPlan.title}
+        body={openPlan.content}
+        version={openPlan.version}
+        selectTitle={createdId === openPlan.id}
+        hideTopTitle
+        onSave={async ({ title, body }, version) => {
+          const saved = await api.updatePlan(openPlan.id, { title, content: body }, version);
+          onChanged();
+          return saved.version;
+        }}
+        onStale={onChanged}
+        onConflict={() => setEditingId(openPlan.id)}
+      >
+        {({ title, body, status, markdown }) => (
+          <>
+            <Sync value={markdown} onChange={setLiveMarkdown} />
+            {layout(title, body, status)}
+          </>
+        )}
+      </EditableDoc>
+    );
   }
 
   return (
     <>
-      <div className="filter-bar">
+      <div className="filter-bar filter-bar--row">
+        <button className="btn btn--primary" onClick={onCreate}>
+          + 새 기획
+        </button>
         <input
           className="search-input"
           type="search"

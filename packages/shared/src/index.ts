@@ -290,6 +290,20 @@ export interface CreateProjectDto {
   repoPath?: string;
 }
 
+export interface UpdateProjectDto {
+  name?: string;
+  description?: string | null;
+  repoPath?: string | null;
+}
+
+/** 대시보드에서 앱 추가·수정. key는 서버가 정한다(에이전트용 식별자라 사람이 몰라도 된다). */
+export interface CreateApplicationDto {
+  name: string;
+  description?: string | null;
+  issuePrefix?: string;
+}
+export type UpdateApplicationDto = Partial<CreateApplicationDto>;
+
 /** 애플리케이션 생성/갱신 (프로젝트 내 key 기준 upsert) */
 export interface UpsertApplicationDto {
   key: string;
@@ -362,6 +376,14 @@ export interface UpsertDomainDto {
   columns: DomainColumn[];
   /** 상태 흐름(생명주기). 상태를 갖는 엔티티만 */
   lifecycle?: DomainLifecycle | null;
+  status?: DomainStatus;
+}
+
+/** 대시보드에서 도메인 수정. 주지 않은 필드는 유지된다. */
+export interface UpdateDomainDto {
+  name?: string;
+  description?: string | null;
+  columns?: DomainColumn[];
   status?: DomainStatus;
 }
 

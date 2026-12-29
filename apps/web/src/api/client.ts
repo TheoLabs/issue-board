@@ -14,6 +14,13 @@ import type {
   DailyActivityPoint,
   UpdateIssueDto,
   UpdatePlanDto,
+  CreateApplicationDto,
+  CreateIssueDto,
+  CreatePlanDto,
+  UpdateApplicationDto,
+  UpdateDomainDto,
+  UpdateProjectDto,
+  UpsertDomainDto,
 } from '@issue-board/shared';
 
 const BASE = '/api';
@@ -65,10 +72,48 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(message || `${res.status} ${res.statusText}`, res.status);
   }
   if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
+  // 삭제 등 돌려줄 것이 없으면 본문이 비어 온다.
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
+const send = <T>(
+  method: 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  ifMatch?: string,
+) =>
+  req<T>(path, {
+    method,
+    ...(ifMatch ? { headers: { 'If-Match': ifMatch } } : {}),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
 export const api = {
+  createProject: (dto: UpdateProjectDto & { name: string }) =>
+    send<Project>('POST', '/projects', dto),
+  updateProject: (id: string, dto: UpdateProjectDto) =>
+    send<Project>('PATCH', `/projects/${id}`, dto),
+  deleteProject: (id: string) => send<void>('DELETE', `/projects/${id}`),
+  createApplication: (projectId: string, dto: CreateApplicationDto) =>
+    send<Application>('POST', `/projects/${projectId}/applications`, dto),
+  updateApplication: (id: string, dto: UpdateApplicationDto) =>
+    send<Application>('PATCH', `/applications/${id}`, dto),
+  deleteApplication: (id: string) => send<void>('DELETE', `/applications/${id}`),
+  createPlan: (projectId: string, dto: CreatePlanDto) =>
+    send<Plan>('POST', `/projects/${projectId}/plans`, dto),
+  deletePlan: (id: string) =>
+    send<{ deletedIssues: number }>('DELETE', `/plans/${id}`),
+  createIssue: (projectId: string, dto: CreateIssueDto) =>
+    send<Issue>('POST', `/projects/${projectId}/issues`, dto),
+  deleteIssue: (id: string) => send<void>('DELETE', `/issues/${id}`),
+  getDomain: (id: string) => req<Domain>(`/domains/${id}`),
+  createDomain: (projectId: string, dto: UpsertDomainDto) =>
+    send<Domain>('POST', `/projects/${projectId}/domains`, dto),
+  /** updatedAt은 근거로 읽은 값 — 그사이 바뀌었으면 409 */
+  updateDomain: (id: string, dto: UpdateDomainDto, updatedAt: string) =>
+    send<Domain>('PATCH', `/domains/${id}`, dto, updatedAt),
+
   listProjects: () => req<Project[]>('/projects'),
   getProject: (id: string) => req<Project>(`/projects/${id}`),
 

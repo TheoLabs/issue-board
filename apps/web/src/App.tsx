@@ -11,7 +11,6 @@ import type {
   IssueStatus,
   IssuePriority,
   IssueType,
-  IssueLevel,
   UpdateIssueDto,
 } from '@issue-board/shared';
 import { ISSUE_STATUS, ISSUE_PRIORITY } from '@issue-board/shared';
@@ -35,6 +34,9 @@ import { Overview } from './components/Overview';
 import { DailyReport } from './components/DailyReport';
 import { Erd } from './components/Erd';
 import { PlanPanel } from './components/PlanPanel';
+import { ProjectDialog } from './components/ProjectDialog';
+import { ISSUE_TEMPLATE, PLAN_TEMPLATE } from './templates';
+import { clearDraft } from './draft';
 import { captureLive, shimmerChanges, type LiveSnapshot } from './shimmer';
 
 /** SSE 이벤트를 모으는 시간. 연속 쓰기 한 묶음을 한 번의 리로드로 합친다. */
@@ -71,21 +73,15 @@ function readSavedApp(projectId: string): string | null {
   }
 }
 
-/** 마크다운 body에서 index번째 체크리스트 항목의 [ ]↔[x]를 토글한 새 body를 반환 */
-function toggleChecklistLine(body: string, index: number): string {
-  const lines = body.split('\n');
-  let count = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^(\s*[-*] )\[([ xX])\](.*)$/);
-    if (!m) continue;
-    count++;
-    if (count === index) {
-      const checked = m[2].toLowerCase() === 'x';
-      lines[i] = `${m[1]}[${checked ? ' ' : 'x'}]${m[3]}`;
-      break;
-    }
+/** 이슈에 연결할 수 있는 화면 id — (앱, 이름)별 최신 버전에 있는 것만 (서버 검사와 같은 기준) */
+function latestScreens(wireframes: Wireframe[]): string[] {
+  const latest = new Map<string, Wireframe>();
+  for (const w of wireframes) {
+    const key = `${w.applicationId ?? ''}\u0000${w.name}`;
+    const cur = latest.get(key);
+    if (!cur || w.version > cur.version) latest.set(key, w);
   }
-  return lines.join('\n');
+  return [...new Set([...latest.values()].flatMap((w) => w.screens))];
 }
 
 const PROJECT_STORAGE_KEY = 'issue-board:project';
@@ -382,34 +378,121 @@ export function App() {
     [writeIssue],
   );
 
-  const changeLevel = useCallback(
-    (issue: Issue, field: 'value' | 'effort', level: IssueLevel) =>
-      writeIssue(issue, { [field]: level }),
-    [writeIssue],
+  // 편집기가 실패를 직접 보여주고 쓰던 내용을 지키므로, 여기서는 알림을 띄우지 않고 throw한다.
+  const saveIssueDoc = useCallback(
+    async (issue: Issue, doc: { title: string; body: string }, version: number) => {
+      const saved = await api.updateIssue(issue.id, doc, version);
+      setIssues((cur) => cur.map((i) => (i.id === saved.id ? saved : i)));
+      return saved.version;
+    },
+    [],
   );
 
-  // 편집기가 실패를 직접 보여주고 쓰던 내용을 지키므로, 여기서는 알림 대신 throw한다.
-  const editIssue = useCallback(
-    async (issue: Issue, doc: { title: string; body: string }) => {
-      try {
-        await api.updateIssue(issue.id, doc, issue.version);
-      } catch (e) {
-        throw new Error(writeErrorMessage(e, '이 이슈'));
-      } finally {
+  // 방금 만든 항목. 열리면 제목부터 고칠 수 있게 선택해 둔다.
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const fail = (what: string) => (e: unknown) =>
+    setNotice(writeErrorMessage(e, what));
+
+  const createPlan = () => {
+    if (!selectedId) return;
+    api
+      .createPlan(selectedId, {
+        title: '새 기획',
+        content: PLAN_TEMPLATE,
+        applicationId: appActive ? selectedAppId : null,
+      })
+      .then((plan) => {
+        setPlans((cur) => [plan, ...cur.filter((p) => p.id !== plan.id)]);
+        setCreatedId(plan.id);
+        navigate('/plans/' + plan.id);
+      })
+      .catch(fail('기획'));
+  };
+
+  const deletePlan = (plan: Plan) => {
+    const n = issues.filter((i) => i.planId === plan.id).length;
+    if (
+      !window.confirm(
+        `"${plan.title}" 기획을 삭제할까요?${
+          n ? ` 연결된 이슈 ${n}개도 함께 삭제됩니다.` : ''
+        } 되돌릴 수 없습니다.`,
+      )
+    )
+      return;
+    api
+      .deletePlan(plan.id)
+      .then(() => {
+        clearDraft(plan.id);
+        navigate('/plans', { replace: true });
+        loadProject(plan.projectId);
+      })
+      .catch(fail('기획'));
+  };
+
+  const createIssue = (parent?: Issue) => {
+    if (!selectedId) return;
+    const planId =
+      parent?.planId ??
+      (filterPlanId && filterPlanId !== '__none__'
+        ? filterPlanId
+        : visiblePlans.length === 1
+          ? visiblePlans[0].id
+          : null);
+    api
+      .createIssue(selectedId, {
+        title: '새 이슈',
+        body: ISSUE_TEMPLATE,
+        parentId: parent?.id ?? null,
+        planId,
+        applicationId: parent?.applicationId ?? (appActive ? selectedAppId : null),
+      })
+      .then((issue) => {
+        setIssues((cur) => [...cur.filter((i) => i.id !== issue.id), issue]);
+        setCreatedId(issue.id);
+        openIssue(issue);
+      })
+      .catch(fail('이슈'));
+  };
+
+  const deleteIssue = (issue: Issue) => {
+    const n = issues.filter((i) => i.parentId === issue.id).length;
+    if (
+      !window.confirm(
+        `${issue.key ?? ''} "${issue.title}" 이슈를 삭제할까요?${
+          n ? ` 하위 이슈 ${n}개는 남고 상위 연결만 풀립니다.` : ''
+        } 되돌릴 수 없습니다.`,
+      )
+    )
+      return;
+    api
+      .deleteIssue(issue.id)
+      .then(() => {
+        clearDraft(issue.id);
+        closeIssue();
         loadProject(issue.projectId);
-      }
-    },
-    [loadProject],
-  );
+      })
+      .catch(fail('이슈'));
+  };
 
-  const toggleCheckbox = useCallback(
-    (issue: Issue, index: number) => {
-      const newBody = toggleChecklistLine(issue.body, index);
-      if (newBody === issue.body) return;
-      writeIssue(issue, { body: newBody });
-    },
-    [writeIssue],
-  );
+  const createDomain = () => {
+    if (!selectedId) return;
+    const names = new Set(domains.map((d) => d.name));
+    let name = '새 도메인';
+    for (let n = 2; names.has(name); n++) name = `새 도메인 ${n}`;
+    api
+      .createDomain(selectedId, { name, columns: [] })
+      .then((domain) => {
+        setDomains((cur) => [...cur.filter((d) => d.id !== domain.id), domain]);
+        setDomainView('table');
+        setActiveDomainId(domain.id);
+        setCreatedId(domain.id);
+      })
+      .catch(fail('도메인'));
+  };
+
+  // null = 닫힘, 'new' = 새 프로젝트, 'edit' = 선택한 프로젝트 설정
+  const [projectDialog, setProjectDialog] = useState<'new' | 'edit' | null>(null);
+  const refreshProjects = () => api.listProjects().then(setProjects);
 
   const viewPlan = useCallback(
     (planId: string) => navigate('/plans/' + planId),
@@ -629,12 +712,9 @@ export function App() {
               )}
             </div>
           ))}
-          {projects.length === 0 && (
-            <p className="hint">
-              프로젝트가 없습니다. 터미널에서 Claude Code로 <code>create_project</code>{' '}
-              MCP 툴을 호출해 생성하세요.
-            </p>
-          )}
+          <button className="nav-new" onClick={() => setProjectDialog('new')}>
+            + 새 프로젝트
+          </button>
         </nav>
         <button
           className="theme-toggle"
@@ -648,11 +728,20 @@ export function App() {
 
       <main className="content">
         {!selected ? (
-          <div className="placeholder">프로젝트를 선택하세요.</div>
+          <div className="placeholder">
+            {projects.length
+              ? '프로젝트를 선택하세요.'
+              : "왼쪽의 '+ 새 프로젝트'로 시작하세요."}
+          </div>
         ) : (
           <>
             <header className="content-header">
-              <h2>{selected.name}</h2>
+              <div className="content-title">
+                <h2>{selected.name}</h2>
+                <button className="text-btn" onClick={() => setProjectDialog('edit')}>
+                  설정
+                </button>
+              </div>
               {selected.description && <p>{selected.description}</p>}
               <div className="tabs">
                 {(
@@ -715,6 +804,9 @@ export function App() {
               {tab === 'issues' && (
                 <>
                   <div className="issue-controls">
+                    <button className="btn btn--primary" onClick={() => createIssue()}>
+                      + 새 이슈
+                    </button>
                     <div className="filter-bar">
                       <div className="filter-row">
                         <div className="filter-field">
@@ -880,7 +972,12 @@ export function App() {
 
               {tab === 'plans' &&
                 (visiblePlans.length === 0 ? (
-                  <p className="empty">기획서가 없습니다.</p>
+                  <div className="empty">
+                    <p>기획서가 없습니다.</p>
+                    <button className="btn btn--primary" onClick={createPlan}>
+                      + 새 기획
+                    </button>
+                  </div>
                 ) : (
                   <PlanPanel
                     plans={visiblePlans}
@@ -889,6 +986,9 @@ export function App() {
                     onClose={closePlan}
                     onChanged={() => selectedId && loadProject(selectedId)}
                     onError={setNotice}
+                    onCreate={createPlan}
+                    onDelete={deletePlan}
+                    createdId={createdId}
                   />
                 ))}
 
@@ -975,10 +1075,12 @@ export function App() {
 
               {tab === 'domains' &&
                 (domains.length === 0 ? (
-                  <p className="empty">
-                    도메인이 없습니다. 대상 프로젝트에서 <code>/ib-domain</code>으로
-                    도메인을 정의하세요.
-                  </p>
+                  <div className="empty">
+                    <p>도메인이 없습니다.</p>
+                    <button className="btn btn--primary" onClick={createDomain}>
+                      + 새 도메인
+                    </button>
+                  </div>
                 ) : (
                   <>
                     <div className="view-toggle">
@@ -1001,6 +1103,9 @@ export function App() {
                     ) : (
                       <div className="domain-layout">
                         <nav className="wireframe-nav">
+                          <button className="nav-new" onClick={createDomain}>
+                            + 새 도메인
+                          </button>
                           {domains.map((d) => (
                             <button
                               key={d.id}
@@ -1021,7 +1126,11 @@ export function App() {
                               domains[0];
                             return d ? (
                               <DomainView
+                                key={d.id}
                                 domain={d}
+                                selectName={createdId === d.id}
+                                onChanged={() => loadProject(d.projectId)}
+                                onError={setNotice}
                                 onDelete={() => deleteDomain(d)}
                               />
                             ) : null;
@@ -1044,6 +1153,28 @@ export function App() {
         )}
       </main>
 
+      {projectDialog && (projectDialog === 'new' || selected) && (
+        <ProjectDialog
+          key={projectDialog}
+          project={projectDialog === 'edit' ? selected : null}
+          applications={applications}
+          onSaved={(project) => {
+            setProjectDialog(null);
+            void refreshProjects();
+            if (projectDialog === 'new') selectProject(project.id);
+          }}
+          onAppsChanged={() => selectedId && loadProject(selectedId)}
+          onDeleted={() => {
+            setProjectDialog(null);
+            const next = projects.find((p) => p.id !== selectedId);
+            setProjects((cur) => cur.filter((p) => p.id !== selectedId));
+            setSelectedId(next?.id ?? null);
+            navigate('/overview');
+          }}
+          onClose={() => setProjectDialog(null)}
+        />
+      )}
+
       {selectedIssue && (
         <IssueDrawer
           key={selectedIssue.id}
@@ -1059,10 +1190,7 @@ export function App() {
           childIssues={issues.filter((i) => i.parentId === selectedIssue.id)}
           onSelectIssue={openIssue}
           onClose={closeIssue}
-          onStatusChange={(status) => changeStatus(selectedIssue, status)}
-          onLevelChange={(field, level) =>
-            changeLevel(selectedIssue, field, level)
-          }
+          onPatch={(dto) => writeIssue(selectedIssue, dto)}
           onViewPlan={() => selectedIssue.planId && viewPlan(selectedIssue.planId)}
           onViewDomain={() =>
             selectedIssue.domainId && viewDomain(selectedIssue.domainId)
@@ -1070,8 +1198,17 @@ export function App() {
           onViewScreen={() =>
             selectedIssue.screenId && viewScreen(selectedIssue.screenId)
           }
-          onToggleCheckbox={(index) => toggleCheckbox(selectedIssue, index)}
-          onEdit={(doc) => editIssue(selectedIssue, doc)}
+          onSave={(doc, version) => saveIssueDoc(selectedIssue, doc, version)}
+          onStale={() => loadProject(selectedIssue.projectId)}
+          onDelete={() => deleteIssue(selectedIssue)}
+          onAddChild={() => createIssue(selectedIssue)}
+          createdId={createdId}
+          plans={plans}
+          domains={domains}
+          screens={latestScreens(wireframes)}
+          parents={issues.filter(
+            (i) => i.id !== selectedIssue.id && i.parentId !== selectedIssue.id && i.type === 'epic',
+          )}
         />
       )}
     </div>

@@ -18,14 +18,14 @@ function nodeText(node: unknown): string {
   return '';
 }
 
-function calloutVariant(text: string): 'warn' | 'note' | 'accent' {
+export function calloutVariant(text: string): 'warn' | 'note' | 'accent' {
   if (/⚠️|🚫|범위\s*밖|주의|경고|out\s*of\s*scope/i.test(text)) return 'warn';
   if (/📝|💡|가정|미결|리스크|note|assumption/i.test(text)) return 'note';
   return 'accent';
 }
 
 /** 표 셀이 우선순위 값이면 chip으로 렌더 (높음/보통/낮음, High/Med/Low 모두 인식) */
-function priorityChip(text: string): { cls: string; label: string } | null {
+export function priorityChip(text: string): { cls: string; label: string } | null {
   const t = text.trim();
   if (/^(높음|high)$/i.test(t)) return { cls: 'chip-high', label: '높음' };
   if (/^(보통|중간|med|medium)$/i.test(t)) return { cls: 'chip-med', label: '보통' };

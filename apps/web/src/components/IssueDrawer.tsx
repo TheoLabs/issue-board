@@ -1,19 +1,23 @@
 import { useState } from 'react';
 import type {
   Issue,
+  IssueType,
+  UpdateIssueDto,
   IssueStatus,
   IssueLevel,
   Plan,
   Domain,
 } from '@issue-board/shared';
 import { ISSUE_STATUS, ISSUE_LEVEL } from '@issue-board/shared';
-import { Markdown } from './Markdown';
 import { Select } from './Select';
-import { DocEditor, hasDraft } from './DocEditor';
+import { writeErrorMessage } from '../api/client';
+import { DocEditor } from './DocEditor';
+import { EditableDoc } from './EditableDoc';
 import {
   ISSUE_STATUS_LABEL as STATUS_LABEL,
   ISSUE_PRIORITY_LABEL as LEVEL_LABEL,
   labelText,
+  POSITIONS,
 } from '../constants';
 
 /** 이슈 상태 → 드롭다운 트리거 색 tone */
@@ -36,13 +40,19 @@ export function IssueDrawer({
   childIssues,
   onSelectIssue,
   onClose,
-  onStatusChange,
-  onLevelChange,
+  onPatch,
   onViewPlan,
   onViewScreen,
   onViewDomain,
-  onToggleCheckbox,
-  onEdit,
+  onSave,
+  onStale,
+  onDelete,
+  onAddChild,
+  createdId,
+  plans,
+  domains,
+  screens,
+  parents,
 }: {
   issue: Issue;
   linkedPlan: Plan | null;
@@ -52,14 +62,23 @@ export function IssueDrawer({
   childIssues: Issue[];
   onSelectIssue: (issue: Issue) => void;
   onClose: () => void;
-  onStatusChange: (status: IssueStatus) => void;
-  onLevelChange: (field: 'value' | 'effort', level: IssueLevel) => void;
+  /** 상태·분류·연결 등 본문 밖의 값 */
+  onPatch: (dto: UpdateIssueDto) => void;
   onViewPlan: () => void;
   onViewScreen: () => void;
   onViewDomain: () => void;
-  onToggleCheckbox: (index: number) => void;
-  /** 제목·본문 저장. 실패하면 throw */
-  onEdit: (doc: { title: string; body: string }) => Promise<void>;
+  /** 제목·본문 저장. 새 version을 돌려주고, 실패하면 throw */
+  onSave: (doc: { title: string; body: string }, version: number) => Promise<number>;
+  onStale: () => void;
+  onDelete: () => void;
+  onAddChild: () => void;
+  /** 방금 만든 이슈 — 제목부터 쓰도록 선택해 둔다 */
+  createdId: string | null;
+  /** 연결할 수 있는 대상들 */
+  plans: Plan[];
+  domains: Domain[];
+  screens: string[];
+  parents: Issue[];
 }) {
   const [editing, setEditing] = useState(false);
   return (
@@ -86,17 +105,41 @@ export function IssueDrawer({
             id={issue.id}
             title={issue.title}
             body={issue.body}
-            onSave={onEdit}
+            onSave={async (doc) => {
+              try {
+                await onSave(doc, issue.version);
+              } catch (e) {
+                onStale(); // 충돌이면 최신본을 받아야 편집기가 비교해 보여줄 수 있다
+                throw new Error(writeErrorMessage(e, '이 이슈'));
+              }
+            }}
             onClose={() => setEditing(false)}
           />
         ) : (
+          <EditableDoc
+            id={issue.id}
+            title={issue.title}
+            body={issue.body}
+            version={issue.version}
+            selectTitle={createdId === issue.id}
+            onSave={onSave}
+            onStale={onStale}
+            onConflict={() => setEditing(true)}
+          >
+            {({ title, body, status }) => (
           <>
-            <div className="drawer-title-row">
-              <h2 className="drawer-title" data-live={`${issue.id}:title`}>
-                {issue.title}
-              </h2>
-              <button className="link-btn" onClick={() => setEditing(true)}>
-                {hasDraft(issue.id) ? '이어서 수정' : '수정'}
+            {title}
+            <div className="drawer-tools">
+              {status}
+              <button
+                className="text-btn"
+                title="마크다운 원문을 직접 편집합니다"
+                onClick={() => setEditing(true)}
+              >
+                마크다운
+              </button>
+              <button className="danger-btn" onClick={onDelete}>
+                삭제
               </button>
             </div>
 
@@ -106,7 +149,7 @@ export function IssueDrawer({
                 ariaLabel="상태 변경"
                 triggerClassName={STATUS_TONE[issue.status]}
                 value={issue.status}
-                onChange={(v) => onStatusChange(v as IssueStatus)}
+                onChange={(v) => onPatch({ status: v as IssueStatus })}
                 options={ISSUE_STATUS.map((s) => ({
                   value: s,
                   label: STATUS_LABEL[s],
@@ -119,7 +162,7 @@ export function IssueDrawer({
               <Select
                 ariaLabel="가치 변경"
                 value={issue.value}
-                onChange={(v) => onLevelChange('value', v as IssueLevel)}
+                onChange={(v) => onPatch({ value: v as IssueLevel })}
                 options={ISSUE_LEVEL.map((l) => ({
                   value: l,
                   label: LEVEL_LABEL[l],
@@ -131,7 +174,7 @@ export function IssueDrawer({
               <Select
                 ariaLabel="노력 변경"
                 value={issue.effort}
-                onChange={(v) => onLevelChange('effort', v as IssueLevel)}
+                onChange={(v) => onPatch({ effort: v as IssueLevel })}
                 options={ISSUE_LEVEL.map((l) => ({
                   value: l,
                   label: LEVEL_LABEL[l],
@@ -146,18 +189,73 @@ export function IssueDrawer({
               <span className="muted-hint">가치·노력에서 산출</span>
             </div>
 
-            {issue.labels.length > 0 && (
-              <div className="drawer-row">
-                <label>라벨</label>
-                <span className="issue-meta">
-                  {issue.labels.map((l) => (
+            <div className="drawer-row">
+              <label>종류</label>
+              <Select
+                ariaLabel="종류 변경"
+                value={issue.type}
+                onChange={(v) => onPatch({ type: v as IssueType })}
+                options={[
+                  { value: 'task', label: '일반' },
+                  { value: 'epic', label: '에픽' },
+                ]}
+              />
+            </div>
+            <div className="drawer-row">
+              <label>라벨</label>
+              <span className="issue-meta">
+                {POSITIONS.map((p) => (
+                  <button
+                    key={p}
+                    className="label label-toggle"
+                    aria-pressed={issue.labels.includes(p)}
+                    onClick={() =>
+                      onPatch({
+                        labels: issue.labels.includes(p)
+                          ? issue.labels.filter((l) => l !== p)
+                          : [...issue.labels, p],
+                      })
+                    }
+                  >
+                    {labelText(p)}
+                  </button>
+                ))}
+                {issue.labels
+                  .filter((l) => !(POSITIONS as readonly string[]).includes(l))
+                  .map((l) => (
                     <span className="label" key={l}>
                       {labelText(l)}
                     </span>
                   ))}
-                </span>
-              </div>
-            )}
+              </span>
+            </div>
+            <LinkRow
+              label="기획"
+              value={issue.planId}
+              options={plans.map((p) => ({ value: p.id, label: p.title }))}
+              onChange={(planId) => onPatch({ planId })}
+            />
+            <LinkRow
+              label="상위 이슈"
+              value={issue.parentId}
+              options={parents.map((i) => ({
+                value: i.id,
+                label: `${i.key ?? ''} ${i.title}`,
+              }))}
+              onChange={(parentId) => onPatch({ parentId })}
+            />
+            <LinkRow
+              label="도메인"
+              value={issue.domainId}
+              options={domains.map((d) => ({ value: d.id, label: d.name }))}
+              onChange={(domainId) => onPatch({ domainId })}
+            />
+            <LinkRow
+              label="화면"
+              value={issue.screenId}
+              options={screens.map((x) => ({ value: x, label: x }))}
+              onChange={(screenId) => onPatch({ screenId })}
+            />
 
             {(linkedPlan || canViewScreen || linkedDomain) && (
               <div className="drawer-links">
@@ -214,14 +312,47 @@ export function IssueDrawer({
               </div>
             )}
 
-            <div className="drawer-body" data-live-doc={issue.id}>
-              <Markdown onCheckboxToggle={onToggleCheckbox}>
-                {issue.body}
-              </Markdown>
-            </div>
+            <button className="text-btn" onClick={onAddChild}>
+              + 하위 이슈
+            </button>
+            <div className="drawer-body">{body}</div>
           </>
+            )}
+          </EditableDoc>
         )}
       </aside>
     </>
+  );
+}
+
+/** 다른 항목과의 연결. "없음"을 고르면 푼다. */
+function LinkRow({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string | null;
+  options: { value: string; label: string }[];
+  onChange: (value: string | null) => void;
+}) {
+  if (!options.length && !value) return null;
+  // 지워진 화면처럼 목록에 없는 값도 지금 무엇이 걸려 있는지 보이게 한다.
+  const missing = value !== null && !options.some((o) => o.value === value);
+  return (
+    <div className="drawer-row">
+      <label>{label}</label>
+      <Select
+        ariaLabel={`${label} 변경`}
+        value={value ?? ''}
+        onChange={(v) => onChange(v || null)}
+        options={[
+          { value: '', label: '없음' },
+          ...(missing ? [{ value, label: `${value} (없음)` }] : []),
+          ...options,
+        ]}
+      />
+    </div>
   );
 }

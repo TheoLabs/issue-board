@@ -21,7 +21,12 @@ import { toPlan, toPlanVersion } from '../common/mappers';
 import { isRecordNotFound, versionConflict } from '../common/optimistic-lock';
 import { assertProjectRefs } from '../common/project-refs';
 import { assertEnum } from '../common/enum-guard';
+import { requiredText } from '../common/text-guard';
+import { currentSource } from '../common/request-context';
 import { PLAN_STATUS } from '@issue-board/shared';
+
+const USER_EDIT_LABEL = '직접 수정';
+const USER_EDIT_WINDOW_MS = 10 * 60 * 1000;
 
 @Injectable()
 export class PlansService {
@@ -56,6 +61,7 @@ export class PlansService {
 
   /** 신규 기획. 초안 작업본으로 시작하며 마일스톤 스냅샷은 만들지 않는다. */
   async create(projectId: string, dto: CreatePlanDto): Promise<Plan> {
+    requiredText('기획 제목', dto.title, 500);
     assertEnum('status', dto.status, PLAN_STATUS);
     await assertProjectRefs(this.prisma, projectId, {
       applicationId: dto.applicationId,
@@ -92,6 +98,7 @@ export class PlansService {
     dto: UpdatePlanDto,
     expectedVersion?: number,
   ): Promise<Plan> {
+    requiredText('기획 제목', dto.title, 500);
     assertEnum('status', dto.status, PLAN_STATUS);
     const current = await this.prisma.plan.findUnique({ where: { id } });
     if (!current) throw new NotFoundException(`Plan ${id} not found`);
@@ -154,7 +161,7 @@ export class PlansService {
     if (becameApproved) {
       await this.snapshot(row, '승인');
     } else if (current.status === 'approved' && contentChanged) {
-      await this.snapshot(row, '수정');
+      await this.snapshotEdit(row);
     }
 
     const plan = toPlan(row);
@@ -274,6 +281,29 @@ export class PlansService {
     ];
     await this.issues.recomputeAncestors(survivingParents);
     return { deletedIssues: removed.length };
+  }
+
+  /**
+   * 확정본 수정을 이력에 남긴다. 대시보드는 쓰는 동안 자동 저장하므로, 사람의 연속된 수정은
+   * 10분 단위로 한 버전에 모은다 — 문장 하나 고칠 때마다 버전이 쌓이면 이력을 읽을 수 없다.
+   */
+  private async snapshotEdit(plan: PrismaPlan): Promise<void> {
+    if (currentSource() !== 'user') return this.snapshot(plan, '수정');
+    const latest = await this.prisma.planVersion.findFirst({
+      where: { planId: plan.id },
+      orderBy: { version: 'desc' },
+    });
+    if (
+      latest?.label === USER_EDIT_LABEL &&
+      Date.now() - latest.createdAt.getTime() < USER_EDIT_WINDOW_MS
+    ) {
+      await this.prisma.planVersion.update({
+        where: { id: latest.id },
+        data: { title: plan.title, content: plan.content },
+      });
+      return;
+    }
+    await this.snapshot(plan, USER_EDIT_LABEL);
   }
 
   /** 현재 작업본을 다음 마일스톤 번호로 스냅샷 */

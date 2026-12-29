@@ -57,17 +57,19 @@ export class ActivityService {
   async record(input: RecordActivityInput): Promise<void> {
     const source = currentSource();
     try {
-      await this.prisma.activityLog.create({
-        data: {
-          projectId: input.projectId,
-          entityType: input.entityType,
-          entityId: input.entityId,
-          action: input.action,
-          title: input.title,
-          changes: input.changes ? JSON.stringify(input.changes) : null,
-          source,
-        },
-      });
+      if (!(await this.isRepeatedEdit(input, source))) {
+        await this.prisma.activityLog.create({
+          data: {
+            projectId: input.projectId,
+            entityType: input.entityType,
+            entityId: input.entityId,
+            action: input.action,
+            title: input.title,
+            changes: input.changes ? JSON.stringify(input.changes) : null,
+            source,
+          },
+        });
+      }
     } catch (err) {
       this.logger.warn(
         `activity 기록 실패 (${input.entityType}/${input.action}): ${String(err)}`,
@@ -78,6 +80,29 @@ export class ActivityService {
       projectId: input.projectId,
       entityId: input.entityId,
     });
+  }
+
+  /**
+   * 대시보드는 쓰는 동안 자동 저장한다. 같은 대상을 10분 안에 이어 고친 것은 한 번의
+   * 수정으로 본다 — 그대로 쌓으면 일일 요약과 활동 통계가 저장 횟수로 부풀려진다.
+   */
+  private async isRepeatedEdit(
+    input: RecordActivityInput,
+    source: ActivitySource,
+  ): Promise<boolean> {
+    if (source !== 'user' || input.action !== 'updated' || input.changes) {
+      return false;
+    }
+    const last = await this.prisma.activityLog.findFirst({
+      where: { projectId: input.projectId, entityId: input.entityId },
+      orderBy: { createdAt: 'desc' },
+      select: { action: true, source: true, createdAt: true },
+    });
+    return (
+      last?.action === 'updated' &&
+      last.source === 'user' &&
+      Date.now() - last.createdAt.getTime() < 10 * 60 * 1000
+    );
   }
 
   /**

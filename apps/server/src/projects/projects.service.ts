@@ -1,9 +1,14 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import type { CreateProjectDto, Project } from '@issue-board/shared';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import type { CreateProjectDto, Project, UpdateProjectDto } from '@issue-board/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityService } from '../activity/activity.service';
 import { EventsService } from '../events/events.service';
 import { toProject } from '../common/mappers';
+import { optionalText, requiredText } from '../common/text-guard';
 
 @Injectable()
 export class ProjectsService {
@@ -33,11 +38,13 @@ export class ProjectsService {
   }
 
   async create(dto: CreateProjectDto): Promise<Project> {
+    const repoPath = optionalText(dto.repoPath) ?? null;
+    await this.assertRepoPathFree(repoPath);
     const row = await this.prisma.project.create({
       data: {
-        name: dto.name,
-        description: dto.description ?? null,
-        repoPath: dto.repoPath ?? null,
+        name: requiredText('프로젝트 이름', dto.name ?? ''),
+        description: optionalText(dto.description) ?? null,
+        repoPath,
       },
     });
     const project = toProject(row);
@@ -49,6 +56,42 @@ export class ProjectsService {
       title: project.name,
     });
     return project;
+  }
+
+  async update(id: string, dto: UpdateProjectDto): Promise<Project> {
+    await this.get(id);
+    const repoPath = optionalText(dto.repoPath);
+    await this.assertRepoPathFree(repoPath, id);
+    const row = await this.prisma.project.update({
+      where: { id },
+      data: {
+        name: requiredText('프로젝트 이름', dto.name),
+        description: optionalText(dto.description),
+        repoPath,
+      },
+    });
+    await this.activity.record({
+      projectId: id,
+      entityType: 'project',
+      entityId: id,
+      action: 'updated',
+      title: row.name,
+    });
+    return toProject(row);
+  }
+
+  /** repoPath는 세션이 프로젝트를 찾는 기준이라 하나만 가질 수 있다. */
+  private async assertRepoPathFree(
+    repoPath: string | null | undefined,
+    exceptId?: string,
+  ): Promise<void> {
+    if (!repoPath) return;
+    const other = await this.findByRepoPath(repoPath);
+    if (other && other.id !== exceptId) {
+      throw new BadRequestException(
+        `이 폴더 경로는 "${other.name}" 프로젝트가 이미 쓰고 있습니다.`,
+      );
+    }
   }
 
   async remove(id: string): Promise<void> {

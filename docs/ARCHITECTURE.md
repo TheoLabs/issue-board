@@ -15,14 +15,14 @@
 |---|------|--------------------|
 | G1 | 산출물을 **영속화**하고 사람이 대시보드에서 다룬다 | MySQL(AWS RDS) + REST API |
 | G2 | 와이어프레임은 **클릭해 볼 수 있는 lo-fi** — 편집 대상이 아니라 재생성 대상 | 화면별 HTML을 버전으로 쌓고 `iframe sandbox`로 렌더 |
-| G3 | **생성 주체는 Claude Code 세션**(사용자 구독) | MCP write 툴로 적재. 서버에 API 키·Agent SDK 없음 |
+| G3 | **사람은 웹에서, Claude Code 세션은 MCP로** 만들고 고친다 | 같은 Service를 쓰는 REST와 MCP write 툴. 서버에 API 키·Agent SDK 없음 |
 | G4 | **다른 세션**이 보드를 읽고 진행을 갱신한다 | 로컬 MCP 서버, `repoPath`(cwd)로 프로젝트 매칭 |
 | G5 | 앱은 로컬, 데이터는 **공유 DB** | 서버·웹은 로컬 프로세스, 저장소는 RDS 한 곳 |
 | G6 | **기획이 확정돼야 개발한다** | 서버가 착수 가드를 강제 (4-1) |
 
-**핵심 결정**: 이슈보드는 CRUD 앱이 아니라 **"프로젝트 컨텍스트의 공유 허브"**다. 생성은 항상
-Claude Code 세션이 하고, 웹은 시각화와 사람의 결정(확정·상태·체크), 기획·이슈 본문의 직접 수정을 맡는다. 최초 생성이든
-이후 갱신이든 **"Claude Code → MCP → Service → DB"** 한 경로로 통일된다.
+**핵심 결정**: 이슈보드는 사람과 세션이 함께 쓰는 **"프로젝트 컨텍스트의 공유 허브"**다. 프로젝트·앱·
+기획·이슈·도메인은 웹에서 바로 만들고 고치고 지운다. 분량이 많은 초안과 와이어프레임·디자인·상태 흐름은
+Claude Code 세션이 만든다. 어느 쪽이든 **같은 Service를 거치므로** 착수 가드·롤업·잠금 규칙이 똑같이 적용된다.
 
 ---
 
@@ -120,8 +120,12 @@ Service 한 곳에 있으므로 어느 경로로 쓰든 같은 규칙이 적용�
   - 상태 전이·링크: 선택
 - 충돌 메시지는 "다시 읽고, 그사이 변경을 보존하도록 병합한 뒤 재시도"를 안내한다.
   대시보드는 409를 받으면 알리고 최신본을 다시 불러온다.
-- 기획·이슈 직접 편집기(`DocEditor`)는 편집 중에 저장된 내용이 바뀌면 저장을 막고, 최신본을
-  보여준 뒤 어느 쪽으로 이어갈지 고르게 한다. 쓰던 내용은 브라우저(localStorage)에 남는다.
+- 기획·이슈 본문은 화면에서 바로 고치고 자동 저장한다(`EditableDoc` · `useDocSync`). 저장 형식은
+  마크다운이고, 편집기(Milkdown)는 손대지 않은 블록의 원문을 그대로 둔다.
+  - 그사이 다른 곳이 바뀌었으면 합치고(`merge.ts`), 같은 곳이 바뀌었으면 마크다운 편집기
+    (`DocEditor`)를 열어 어느 쪽으로 이어갈지 고르게 한다.
+  - 저장 전 내용은 브라우저(localStorage)에 남아, 저장하지 못하고 떠나도 다시 열면 이어진다.
+- `Domain`에는 `version`이 없어 `updatedAt`을 `If-Match`로 보낸다.
 - 밖에서 바뀐 내용이 들어오면 달라진 문단·행만 반짝인다(`apps/web/src/shimmer.ts`).
 
 ### 4-4. 참조 무결성
@@ -148,7 +152,8 @@ MCP·REST의 이슈 참조는 cuid와 키를 모두 받는다.
 | 기획 삭제 | 한 트랜잭션에서 **연결된 이슈와 함께 삭제**. 다른 기획에 속한 하위는 남고 상위 연결만 풀린다. 남은 상위는 다시 롤업한다 |
 
 확정 전이(draft→approved)는 `PlanVersion`에 "승인" 스냅샷을 남긴다. 확정본의 본문을 수정하면
-"수정" 스냅샷을 남긴다. 초안 편집은 이력을 쌓지 않는다.
+"수정" 스냅샷을 남긴다. 초안 편집은 이력을 쌓지 않는다. 웹은 자동 저장하므로 사람의 수정은
+10분 단위로 "직접 수정" 한 버전에 모은다. 활동 로그의 `updated`도 같은 기준으로 모은다.
 
 ### 4-7. 디자인 상속
 디자인은 앱마다 하나다. 앱 전용 디자인이 없으면 프로젝트 공통 디자인을 이어받는다
@@ -159,13 +164,16 @@ MCP·REST의 이슈 참조는 cuid와 키를 모두 받는다.
 
 ## 5. REST API (대시보드 ↔ 서버)
 
-웹은 Vite 프록시 `/api`를 거쳐 호출한다. **쓰기는 사람이 하는 결정만** 연다(상태·확정·체크·삭제, 기획·이슈의 제목·본문 수정).
-생성은 MCP가 담당한다(REST의 `POST` 생성 라우트는 프로젝트·기획·이슈뿐이다).
+웹은 Vite 프록시 `/api`를 거쳐 호출한다. 프로젝트·앱·기획·이슈·도메인은 생성·수정·삭제를
+모두 연다. 와이어프레임·디자인의 생성은 MCP가 담당한다. REST DTO는 인터페이스라 필수 글자 값은
+Service가 검사한다(`common/text-guard.ts`).
 
 ```
 # 프로젝트 · 앱
-GET    /projects                          GET /projects/:id        POST /projects
-GET    /projects/:id/applications         GET /applications/:id    DELETE /applications/:id
+GET    /projects                          POST /projects
+GET    /projects/:id                      PATCH /projects/:id      DELETE /projects/:id
+GET    /projects/:id/applications         POST /projects/:id/applications
+GET    /applications/:id                  PATCH /applications/:id  DELETE /applications/:id
 
 # 기획
 GET    /projects/:id/plans                POST /projects/:id/plans
@@ -177,8 +185,11 @@ DELETE /plans/:id          → { deletedIssues }
 GET    /projects/:id/issues               POST /projects/:id/issues
 GET    /issues/:id                        PATCH /issues/:id (If-Match)    DELETE /issues/:id
 
-# 도메인 · 와이어프레임 · 디자인 (조회 + 삭제)
-GET    /projects/:id/domains     GET /domains/:id      DELETE /domains/:id
+# 도메인
+GET    /projects/:id/domains              POST /projects/:id/domains
+GET    /domains/:id                       PATCH /domains/:id (If-Match: updatedAt)    DELETE /domains/:id
+
+# 와이어프레임 · 디자인 (조회 + 삭제)
 GET    /projects/:id/wireframes  GET /wireframes/:id   DELETE /wireframes/:id
 GET    /projects/:id/designs     GET /projects/:id/design
 

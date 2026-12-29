@@ -2485,3 +2485,328 @@ code {
   flex: none;
   width: auto;
 }
+
+/* 생성·편집 공통 */
+.btn,
+.text-btn {
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+}
+.btn {
+  flex: none;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.btn:disabled,
+.danger-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.text-btn {
+  align-self: flex-start;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+.text-btn:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.sidebar nav .nav-new,
+.wireframe-nav .nav-new {
+  color: var(--muted);
+}
+.content-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.filter-bar--row {
+  flex-direction: row;
+  align-items: center;
+}
+.save-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+.save-status--error {
+  color: var(--prio-high);
+}
+/* 누르면 바로 고치는 글자 — 평소에는 글처럼, 올리거나 고칠 때만 칸처럼 보인다. */
+.title-input,
+.cell-input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  resize: none;
+}
+.title-input {
+  flex: 1 1 320px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  overflow: hidden;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.drawer .title-input {
+  flex: none;
+  font-size: 18px;
+}
+.cell-input {
+  display: block;
+  padding: 6px 8px;
+  field-sizing: content;
+}
+.title-input:hover,
+.cell-input:hover {
+  background: var(--panel-2);
+}
+.title-input:focus,
+.cell-input:focus {
+  outline: 2px solid var(--accent);
+  background: var(--bg);
+}
+.drawer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.drawer-tools .save-status {
+  flex: 1;
+}
+.drawer {
+  width: min(560px, 90vw);
+}
+.label-toggle {
+  background: none;
+  cursor: pointer;
+}
+.label-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.domain-table--edit td {
+  padding: 2px;
+}
+.domain-view .domain-desc {
+  margin-bottom: 12px;
+}
+.domain-view > .btn {
+  margin-top: 8px;
+}
+.row-delete {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.row-delete:hover {
+  color: var(--prio-high);
+}
+.dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+.dialog h3,
+.dialog h4 {
+  margin: 0 0 12px;
+}
+.dialog h4 {
+  margin-bottom: 4px;
+}
+.dialog p {
+  margin: 0 0 12px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+.field small {
+  color: var(--muted);
+}
+.field input,
+.field textarea,
+.app-row input {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.form-error {
+  color: var(--prio-high);
+  font-size: 13px;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.dialog-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.app-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.app-row input {
+  flex: 1;
+}
+.app-row .app-prefix {
+  flex: 0 0 84px;
+}
+
+/* 블록 편집기 (Milkdown Crepe) — 색과 글자를 대시보드에 맞춘다. */
+.block-editor .milkdown {
+  --crepe-color-background: transparent;
+  --crepe-color-on-background: var(--text);
+  --crepe-color-surface: var(--panel);
+  --crepe-color-surface-low: var(--panel-2);
+  --crepe-color-on-surface: var(--text);
+  --crepe-color-on-surface-variant: var(--muted);
+  --crepe-color-outline: var(--muted);
+  --crepe-color-primary: var(--accent);
+  --crepe-color-secondary: var(--panel-2);
+  --crepe-color-on-secondary: var(--text);
+  --crepe-color-inverse: var(--text);
+  --crepe-color-on-inverse: var(--bg);
+  --crepe-color-inline-code: var(--text);
+  --crepe-color-error: var(--prio-high);
+  --crepe-color-hover: var(--panel-2);
+  --crepe-color-selected: color-mix(in srgb, var(--accent) 22%, transparent);
+  --crepe-color-inline-area: var(--panel-2);
+  --crepe-base-font-size: 14px;
+  --crepe-font-title: inherit;
+  --crepe-font-default: inherit;
+  --crepe-font-code: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --crepe-shadow-1: 0 1px 4px rgb(0 0 0 / 25%);
+  --crepe-shadow-2: 0 4px 16px rgb(0 0 0 / 30%);
+}
+/* 본문 모양은 읽기 화면(.markdown)과 같게. 왼쪽 여백은 + · 끌기 손잡이 자리다. */
+.block-editor .milkdown .ProseMirror {
+  min-height: 160px;
+  padding: 12px 0 48px 56px;
+  line-height: 1.65;
+}
+.block-editor .milkdown .ProseMirror .doc-duplicate-title {
+  display: none;
+}
+.block-editor .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.4em 0 0.6em;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  /* 목차로 이동했을 때 위에 붙은 도구 막대에 가리지 않게 */
+  scroll-margin-top: 56px;
+}
+.block-editor .milkdown .ProseMirror > :first-child,
+.block-editor .milkdown .ProseMirror > .prosemirror-virtual-cursor + *,
+.block-editor .milkdown .ProseMirror > .doc-duplicate-title + * {
+  margin-top: 0;
+}
+.block-editor .milkdown .ProseMirror h1 {
+  font-size: 20px;
+}
+.block-editor .milkdown .ProseMirror h2 {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 17px;
+}
+.block-editor .milkdown .ProseMirror h3 {
+  font-size: 15px;
+}
+.block-editor .milkdown .ProseMirror p {
+  line-height: 1.65;
+}
+.block-editor .milkdown .ProseMirror blockquote {
+  padding: 8px 14px;
+}
+.block-editor .milkdown .ProseMirror blockquote::before {
+  display: none;
+}
+.block-editor .milkdown .ProseMirror :is(th, td) {
+  padding: 4px 10px;
+}
+.block-editor .milkdown .ProseMirror :is(th, td, li) p {
+  margin: 0;
+  padding: 2px 0;
+}
+.block-editor .milkdown .milkdown-list-item-block li {
+  gap: 4px;
+  margin: 0;
+}
+/* 대시보드의 .label(라벨 칩)과 이름이 겹친다. 목록 기호에서는 칩 모양을 지운다. */
+.block-editor .milkdown .milkdown-list-item-block li .label-wrapper,
+.block-editor .milkdown .milkdown-list-item-block li .label-wrapper .label {
+  height: 27px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.block-editor .milkdown .milkdown-block-handle .operation-item {
+  width: 24px;
+  height: 24px;
+}
+.block-editor .milkdown .milkdown-top-bar {
+  top: -24px;
+  min-height: 36px;
+  padding: 0;
+  background: var(--bg);
+}
+.drawer .block-editor .milkdown .milkdown-top-bar {
+  top: -18px;
+  background: var(--panel);
+}
+.block-editor .milkdown .milkdown-top-bar .top-bar-item {
+  width: 28px;
+  height: 28px;
+  margin: 1px;
+}
+.block-editor .milkdown .milkdown-top-bar .top-bar-item svg {
+  width: 20px;
+  height: 20px;
+}
+.block-editor .milkdown .milkdown-top-bar .top-bar-divider {
+  height: 18px;
+  margin: 4px;
+}
+.block-editor .milkdown .milkdown-top-bar .top-bar-heading-selector {
+  padding: 2px 0;
+}
+.block-editor .milkdown .milkdown-top-bar .top-bar-heading-button .top-bar-heading-label {
+  min-width: 52px;
+}
