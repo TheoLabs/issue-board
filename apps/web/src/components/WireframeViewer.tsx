@@ -53,8 +53,9 @@ function withBridge(html: string): string {
 /**
  * 조회 전용 와이어프레임 뷰어 (G2).
  *
- * sandbox="allow-scripts": 인라인 <script>로 화면 안 인터랙션(다이얼로그·사이드바·토글·폼 검증)을
- * 허용한다. allow-same-origin은 주지 않아 iframe이 고유 origin으로 격리(부모 DOM·쿠키 접근 불가)된다.
+ * sandbox="allow-scripts allow-forms": 인라인 <script>로 화면 안 인터랙션(다이얼로그·사이드바·토글·폼 검증)을
+ * 허용한다. allow-forms가 없으면 submit 이벤트 자체가 일어나지 않아 wireframe-style.md의
+ * `onsubmit="event.preventDefault()"` 폼 검증이 동작하지 않는다. allow-same-origin은 주지 않아 iframe이 고유 origin으로 격리(부모 DOM·쿠키 접근 불가)된다.
  *
  * 화면 간 이동: iframe이 직접 이동할 수는 없으므로 postMessage(`ib-navigate`)로 부모에 요청하고,
  * 부모(onNavigate)가 해당 와이어프레임으로 전환한다. 메시지는 현재 iframe에서 온 것만 받는다.
@@ -116,7 +117,7 @@ export function WireframeViewer({
         ref={ref}
         className="wireframe-frame"
         title={wireframe.name}
-        sandbox="allow-scripts"
+        sandbox="allow-scripts allow-forms"
         srcDoc={srcDoc}
         onLoad={postGoto}
       />

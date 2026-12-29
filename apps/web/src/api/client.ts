@@ -75,6 +75,9 @@ export const api = {
     req<void>(`/wireframes/${id}`, { method: 'DELETE' }),
   listDomains: (projectId: string) =>
     req<Domain[]>(`/projects/${projectId}/domains`),
+  /** 공통 + 앱별 디자인 시스템 전체 */
+  listDesigns: (projectId: string) =>
+    req<Design[]>(`/projects/${projectId}/designs`),
   getDesign: async (projectId: string): Promise<Design | null> => {
     const res = await fetch(`${BASE}/projects/${projectId}/design`);
     if (!res.ok) return null;

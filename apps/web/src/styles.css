@@ -1033,6 +1033,19 @@ code {
 .ds {
   max-width: 940px;
 }
+/* 디자인 시스템 적용 범위 안내 (앱 전용 / 공통 이어받음) */
+.ds-scope {
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.ds-scope--inherited {
+  border-style: dashed;
+}
+
 .ds-empty {
   display: flex;
   flex-direction: column;

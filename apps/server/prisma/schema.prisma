@@ -32,7 +32,7 @@ model Project {
   wireframes   Wireframe[]
   domains      Domain[]
   applications Application[]
-  design       Design?
+  designs      Design[]
   activities   ActivityLog[]
   dailySummaries DailySummary[]
 }
@@ -60,6 +60,7 @@ model Application {
   plans      Plan[]
   wireframes Wireframe[]
   issues     Issue[]
+  designs    Design[]
 
   @@unique([projectId, key])
   @@unique([projectId, issuePrefix])
@@ -121,13 +122,22 @@ model DailySummary {
 // 프로젝트당 하나의 디자인 시스템 (색·타이포·간격 등 토큰). 이름 대신 프로젝트로 upsert.
 model Design {
   id        String   @id @default(cuid())
-  projectId String   @unique
+  projectId String
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // 소속 애플리케이션. null이면 프로젝트 공통 디자인 시스템이다.
+  // 앱마다 하나씩(같은 projectId+applicationId는 하나) — 유일성은 서비스가 보장한다
+  // (MySQL 유니크 인덱스는 NULL을 여럿 허용해 공통 디자인의 유일성을 못 지킨다).
+  // 자기 디자인이 없는 앱은 공통 디자인을 이어받는다.
+  applicationId String?
+  application   Application? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   // 디자인 토큰 JSON (DesignTokens). TEXT라 DB 기본값 없음 — 서비스가 항상 채운다.
   tokens    String   @db.Text
   status    String   @default("draft") // draft | approved | archived
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([projectId])
+  @@index([applicationId])
 }
 
 model Plan {

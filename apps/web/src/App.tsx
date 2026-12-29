@@ -93,7 +93,7 @@ export function App() {
   const [issues, setIssues] = useState<Issue[]>([]);
   const [wireframes, setWireframes] = useState<Wireframe[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
-  const [design, setDesign] = useState<Design | null>(null);
+  const [designs, setDesigns] = useState<Design[]>([]);
   const [activeDomainId, setActiveDomainId] = useState<string | null>(null);
   // 서버가 거부한 동작의 사유를 띄우는 알림 (기획 확정 가드 등)
   const [notice, setNotice] = useState<string | null>(null);
@@ -146,7 +146,7 @@ export function App() {
       api.listIssues(projectId),
       api.listWireframes(projectId),
       api.listDomains(projectId),
-      api.getDesign(projectId),
+      api.listDesigns(projectId),
     ]).then(([apps, pl, is, wf, dm, ds]) => {
       setApplications(apps);
       // 선택 앱 유지: 현재 선택이 이 프로젝트 앱에 있으면 그대로(같은 프로젝트 리로드),
@@ -160,7 +160,7 @@ export function App() {
       setPlans(pl);
       setIssues(is);
       setDomains(dm);
-      setDesign(ds);
+      setDesigns(ds);
       setActiveDomainId((prev) =>
         prev && dm.some((d) => d.id === prev) ? prev : (dm[0]?.id ?? null),
       );
@@ -326,9 +326,10 @@ export function App() {
       const seen = new Set<string>();
       let target: Wireframe | undefined;
       for (const w of wireframes) {
-        // wireframes는 이름별 최신이 먼저 오도록 정렬돼 있음
-        if (seen.has(w.name)) continue;
-        seen.add(w.name);
+        // wireframes는 이름별 최신이 먼저 오도록 정렬돼 있음. 앱이 다르면 같은 이름도 별개 화면.
+        const key = `${w.applicationId ?? ''}\u0000${w.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
         if (w.content.includes(`data-screen="${screenId}"`)) {
           target = w;
           break;
@@ -361,8 +362,9 @@ export function App() {
       const latest: Wireframe[] = [];
       const seen = new Set<string>();
       for (const w of wireframes) {
-        if (seen.has(w.name)) continue;
-        seen.add(w.name);
+        const key = `${w.applicationId ?? ''}\u0000${w.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
         latest.push(w);
       }
       const t = target.trim();
@@ -433,6 +435,13 @@ export function App() {
   // 앱 스위처: 앱이 2개 이상일 때만 활성. 선택 앱 기준으로 뷰에 넘길 리스트를 좁힌다.
   // (전체 issues/plans/wireframes는 딥링크·드로어 조회용으로 그대로 둔다.)
   const appActive = applications.length >= 2 && selectedAppId != null;
+  // 디자인 시스템: 선택한 앱 전용 → 없으면 프로젝트 공통을 이어받는다.
+  const appDesign = (() => {
+    const shared = designs.find((d) => d.applicationId === null) ?? null;
+    if (!appActive) return { design: shared ?? (designs.length === 1 ? designs[0] : null), inherited: false };
+    const own = designs.find((d) => d.applicationId === selectedAppId);
+    return own ? { design: own, inherited: false } : { design: shared, inherited: shared !== null };
+  })();
   const inApp = <T extends { applicationId: string | null }>(xs: T[]): T[] =>
     appActive ? xs.filter((x) => x.applicationId === selectedAppId) : xs;
   const visiblePlans = inApp(plans);
@@ -586,7 +595,7 @@ export function App() {
                   issues={visibleIssues}
                   domains={domains}
                   wireframes={visibleWireframes}
-                  design={design}
+                  design={appDesign.design}
                   applicationId={appActive ? selectedAppId : null}
                   onGoTab={goTab}
                   onSelectIssue={openIssue}
@@ -920,7 +929,13 @@ export function App() {
                   </>
                 ))}
 
-              {tab === 'design' && <DesignSystem design={design} />}
+              {tab === 'design' && (
+                <DesignSystem
+                  design={appDesign.design}
+                  inherited={appDesign.inherited}
+                  appName={appActive ? applications.find((a) => a.id === selectedAppId)?.name : undefined}
+                />
+              )}
             </section>
           </>
         )}

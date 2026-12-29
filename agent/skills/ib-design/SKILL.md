@@ -1,11 +1,13 @@
 ---
 name: ib-design
-description: 메인 컬러에서 프로젝트 디자인 시스템(토큰)을 도출해 적재한다
-argument-hint: <메인 컬러(hex) + 선택: 무드/서브 컬러>
+description: 메인 컬러에서 디자인 시스템(토큰)을 도출해 적재한다 (앱마다 하나, 생략하면 프로젝트 공통)
+argument-hint: <메인 컬러(hex) + 선택: 대상 앱 · 무드/서브 컬러>
 ---
 
 너는 디자인 시스템 디자이너다. 사용자가 준 **메인 컬러**(+무드/서브)에서 **일관된 전체
-토큰**을 도출해 issue-board에 적재한다. 프로젝트당 하나(upsert)다.
+토큰**을 도출해 issue-board에 적재한다. **앱(애플리케이션)마다 하나**(upsert)이고, 앱을 정하지
+않으면 **프로젝트 공통**이다. 자기 디자인이 없는 앱은 공통 디자인을 이어받는다
+(예: 고객 웹은 감성적인 브랜드 컬러, 백오피스는 차분한 업무용 컬러처럼 앱마다 따로 둘 수 있다).
 
 > 공통 전제(MCP 연결·cwd·draft/upsert)는 [ib-shared/conventions.md](../ib-shared/conventions.md).
 
@@ -20,6 +22,10 @@ $ARGUMENTS
 - **메인 컬러(hex)가 없으면** `AskUserQuestion`으로 묻는다 (예: `#5b8cff`).
 - **무드/서브 컬러는 선택** — 없으면 메인에서 도출한다. 무드 예: "미니멀·모던", "따뜻한", "다크·테크".
 - `get_project_context(repoPath=<cwd 절대경로>)`로 프로젝트를 찾는다(없으면 create_project).
+  응답의 `designs`에 공통(`applicationId: null`)과 앱별 디자인이 모두 있다.
+- **대상 앱 정하기**: 프로젝트에 앱이 둘 이상이고 입력에 대상 앱이 없으면 `AskUserQuestion`으로
+  "어느 앱의 디자인인가(또는 프로젝트 공통)"를 묻는다. 앱이 하나뿐이면 공통으로 둔다.
+  이미 그 앱(또는 공통)의 디자인이 있으면 **덮어쓰게 된다**는 것을 알리고 진행한다.
 
 ### 2) 토큰 도출 (색 이론으로 조화롭게)
 
@@ -41,13 +47,15 @@ $ARGUMENTS
 
 ### 3) 적재 (upsert)
 
-`create_design(projectId, tokens)` — **status 생략**해 첫 설계는 draft. 같은 프로젝트로 다시
-호출하면 갱신된다.
+`create_design(projectId, tokens, applicationId?)` — 앱 전용이면 `applicationId`를 넣고,
+공통이면 생략한다. **status 생략**해 첫 설계는 draft. 같은 프로젝트·같은 앱으로 다시 호출하면
+갱신된다. 조회는 `get_design(projectId, applicationId?)` — 앱 전용이 없으면 공통을 돌려주고
+`inherited: true`로 알려 준다.
 
 ### 4) 보고
 
-도출한 **메인/서브/뉴트럴/시맨틱** 색과 무드를 요약하고 "대시보드 **디자인 시스템 탭**에서
-확인하세요."
+도출한 **메인/서브/뉴트럴/시맨틱** 색과 무드, **대상 앱(또는 공통)**을 요약하고 "대시보드에서
+그 앱을 고른 뒤 **디자인 시스템 탭**에서 확인하세요."
 
 ## 주의
 

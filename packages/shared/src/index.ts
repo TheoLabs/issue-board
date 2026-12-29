@@ -236,10 +236,15 @@ export interface DesignTokens {
   mood?: string;
 }
 
-/** 프로젝트당 하나의 디자인 시스템 (upsert) */
+/**
+ * 디자인 시스템 — 앱마다 하나 (upsert). applicationId가 null이면 프로젝트 공통이고,
+ * 자기 디자인이 없는 앱은 공통 디자인을 이어받는다.
+ */
 export interface Design {
   id: string;
   projectId: string;
+  /** 소속 애플리케이션. null = 프로젝트 공통 */
+  applicationId: string | null;
   tokens: DesignTokens;
   status: DomainStatus;
   createdAt: string;
@@ -247,6 +252,8 @@ export interface Design {
 }
 
 export interface UpsertDesignDto {
+  /** 생략(또는 null)하면 프로젝트 공통 디자인 */
+  applicationId?: string | null;
   tokens: DesignTokens;
   status?: DomainStatus;
 }

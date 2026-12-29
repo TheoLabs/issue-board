@@ -14,6 +14,8 @@
   - 앱이 하나도 없으면 **기본 앱 하나를 만들어** 확보한다 (사용자에겐 거의 안 보이지만 키의 근거가 된다).
 - 확보한 **`applicationId`를 create_plan · create_wireframe · create_issue에 모두 넘긴다.**
   (도메인은 공유이므로 `applicationId`를 주지 않는다 — 백오피스도 같은 User · Room을 다룬다.)
+- **디자인 시스템은 앱마다 하나**다. `create_design`에 `applicationId`를 주면 그 앱 전용,
+  생략하면 프로젝트 공통이고, 전용 디자인이 없는 앱은 공통을 이어받는다.
 
 ## create_application
 

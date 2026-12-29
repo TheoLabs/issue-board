@@ -122,15 +122,18 @@ export class McpService {
             message: `repoPath=${repoPath} 로 등록된 프로젝트가 없습니다. create_project로 먼저 등록하세요.`,
           });
         }
-        const [applications, plans, issues, wireframes, domains, design] =
+        const [applications, plans, issues, wireframes, domains, designs] =
           await Promise.all([
             this.applications.listByProject(project.id),
             this.plans.listByProject(project.id),
             this.issues.listByProject(project.id),
             this.wireframes.listByProject(project.id),
             this.domains.listByProject(project.id),
-            this.designs.getByProject(project.id),
+            this.designs.listByProject(project.id),
           ]);
+        const design =
+          designs.find((d) => d.applicationId === null) ??
+          (designs.length === 1 ? designs[0] : null);
         // 기획 확정 가드 신호: 승인되지 않은 기획의 이슈는 착수(코드 작성) 금지.
         const approvedPlans = plans.filter((p) => p.status === 'approved');
         const unapprovedPlans = plans.filter((p) => p.status !== 'approved');
@@ -157,7 +160,10 @@ export class McpService {
           // 이슈 연동에 필요한 건 screens뿐이고, 본문은 get_wireframe으로 따로 읽는다.
           wireframes: omitContent(wireframes),
           domains,
+          // design: 프로젝트 공통 디자인(하위 호환). designs: 공통 + 앱별 전체 —
+          // 앱 화면을 만들 땐 applicationId가 그 앱인 것을, 없으면 공통(applicationId null)을 쓴다.
           design,
+          designs,
           guard,
         });
       },
@@ -482,9 +488,13 @@ export class McpService {
     this.tool(
       server,
       'create_design',
-      '프로젝트의 디자인 시스템을 적재한다(프로젝트당 하나, upsert). 메인 컬러에서 도출한 전체 토큰(brand/neutral/semantic/타이포/간격/라운드)을 넣는다. 색은 hex(#RRGGBB). 첫 설계는 status 생략해 draft.',
+      '디자인 시스템을 적재한다(앱마다 하나, upsert). applicationId를 주면 그 앱 전용, 생략하면 프로젝트 공통(자기 디자인이 없는 앱이 이어받음). 메인 컬러에서 도출한 전체 토큰(brand/neutral/semantic/타이포/간격/라운드)을 넣는다. 색은 hex(#RRGGBB). 첫 설계는 status 생략해 draft.',
       {
         projectId: z.string(),
+        applicationId: z
+          .string()
+          .optional()
+          .describe('이 디자인이 속한 앱 id. 생략하면 프로젝트 공통'),
         tokens: z.object({
           brand: z.object({
             main: z.string(),
@@ -531,6 +541,7 @@ export class McpService {
       async (args) =>
         json(
           await this.designs.upsert(args.projectId as string, {
+            applicationId: (args.applicationId as string | undefined) ?? null,
             tokens: args.tokens as DesignTokens,
             status: args.status as DomainStatus | undefined,
           }),
@@ -540,10 +551,18 @@ export class McpService {
     this.tool(
       server,
       'get_design',
-      '프로젝트의 디자인 시스템(토큰)을 반환한다. 없으면 null.',
-      { projectId: z.string() },
+      '디자인 시스템(토큰)을 반환한다. applicationId를 주면 그 앱에 적용되는 디자인(앱 전용, 없으면 공통을 이어받고 inherited=true), 생략하면 프로젝트 공통. 없으면 design=null.',
+      {
+        projectId: z.string(),
+        applicationId: z.string().optional().describe('앱 id (생략하면 공통)'),
+      },
       async (args) =>
-        json(await this.designs.getByProject(args.projectId as string)),
+        json(
+          await this.designs.resolve(
+            args.projectId as string,
+            args.applicationId as string | undefined,
+          ),
+        ),
     );
 
     this.tool(

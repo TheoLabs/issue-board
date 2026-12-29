@@ -55,6 +55,7 @@ export function toDesign(row: PrismaDesign): Design {
   return {
     id: row.id,
     projectId: row.projectId,
+    applicationId: row.applicationId ?? null,
     tokens,
     status: row.status as DomainStatus,
     createdAt: iso(row.createdAt),

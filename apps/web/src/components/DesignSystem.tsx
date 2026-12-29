@@ -273,14 +273,24 @@ function Tokens({ t, status }: { t: DesignTokens; status: string }) {
   );
 }
 
-export function DesignSystem({ design }: { design: Design | null }) {
+export function DesignSystem({
+  design,
+  inherited = false,
+  appName,
+}: {
+  design: Design | null;
+  /** 선택한 앱에 전용 디자인이 없어 프로젝트 공통을 보여 주는 중 */
+  inherited?: boolean;
+  /** 선택한 앱 이름 (앱이 둘 이상일 때) */
+  appName?: string;
+}) {
   if (!design) {
     return (
       <div className="ds">
         <div className="ds-empty">
           <div className="ds-empty-icon">🎨</div>
           <p>
-            디자인 시스템이 아직 없습니다.
+            {appName ? `${appName}의 ` : ''}디자인 시스템이 아직 없습니다.
             <br />
             대상 프로젝트에서 <code>/ib-design</code>으로 메인 컬러를 정해
             생성하세요.
@@ -291,6 +301,15 @@ export function DesignSystem({ design }: { design: Design | null }) {
   }
   return (
     <div className="ds">
+      {appName && (
+        <div className={`ds-scope${inherited ? ' ds-scope--inherited' : ''}`}>
+          {inherited
+            ? `${appName} 전용 디자인 시스템이 없어 프로젝트 공통 디자인을 보여 줍니다. /ib-design으로 이 앱 전용을 만들 수 있습니다.`
+            : design.applicationId
+              ? `${appName} 전용 디자인 시스템`
+              : '프로젝트 공통 디자인 시스템'}
+        </div>
+      )}
       <Tokens t={design.tokens} status={design.status} />
     </div>
   );

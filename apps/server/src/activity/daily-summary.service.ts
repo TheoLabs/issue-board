@@ -213,8 +213,10 @@ export class DailySummaryService {
           })
         : Promise.resolve([]),
       designTouched
-        ? this.prisma.design.findUnique({
+        ? this.prisma.design.findFirst({
+            // 앱마다 디자인이 있을 수 있다 — 그날 가장 최근에 바뀐 것을 요약한다
             where: { projectId: summary.projectId },
+            orderBy: { updatedAt: 'desc' },
             select: { status: true, tokens: true },
           })
         : Promise.resolve(null),
