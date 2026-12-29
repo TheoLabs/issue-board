@@ -39,7 +39,8 @@ $ARGUMENTS
 
 ### 3) 저장 (대상 이슈)
 
-- 본문을 수정했으면 `update_issue(issueId, body=<수정본 전체>)`로 저장한다.
+- 본문을 수정했으면 `update_issue(issueId, body=<수정본 전체>, version=<읽은 version>)`로 저장한다
+  ([conventions.md](../ib-shared/conventions.md)의 "낙관적 잠금").
   **완료 조건 체크박스 외 다른 본문은 건드리지 마라.**
 - 진행도에 맞춰 상태 조정:
   - 일부라도 착수됐는데 `todo`면 → `update_issue_status(issueId, "in_progress")`
@@ -81,7 +82,7 @@ $ARGUMENTS
 
 **c. 상위를 `done`으로 올리기 전 확인** — 상위 이슈를 `get_issue`로 읽어 본문의 완료 조건을 본다.
 
-- 하위 완료로 실제 충족된 항목은 `- [x]`로 바꿔 `update_issue(상위, body=<수정본>)`로 저장한다.
+- 하위 완료로 실제 충족된 항목은 `- [x]`로 바꿔 `update_issue(상위, body=<수정본>, version=<읽은 version>)`로 저장한다.
 - 상위에만 있는 고유 완료 조건(예: 통합 검증·문서화)이 **아직 안 끝났으면 `done`으로 올리지
   말고 `in_progress`로 두고**, 무엇이 남았는지 보고에 적는다. 하위가 다 끝났다는 사실만으로
   근거 없이 체크하지 마라 — 2)의 원칙은 상위에도 똑같이 적용된다.

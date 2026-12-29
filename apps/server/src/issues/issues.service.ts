@@ -18,6 +18,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityService } from '../activity/activity.service';
 import { toIssue } from '../common/mappers';
+import { isRecordNotFound, versionConflict } from '../common/optimistic-lock';
 import { derivePrefix, formatKey, isIssueKey } from '../common/issue-key';
 import { WireframesService } from '../wireframes/wireframes.service';
 
@@ -408,9 +409,13 @@ export class IssuesService {
     id = await this.resolveId(id);
     const current = await this.prisma.issue.findUnique({ where: { id } });
     if (!current) throw new NotFoundException(`Issue ${id} not found`);
+    // 빠른 실패용 사전 확인. 진짜 보장은 아래 조건부 update(where에 version)가 한다 —
+    // 여기서 통과해도 그사이 다른 쓰기가 끼어들 수 있기 때문이다.
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
-      throw new ConflictException(
-        `Version conflict: expected ${expectedVersion}, got ${current.version}`,
+      throw versionConflict(
+        `이슈(${current.key ?? id})`,
+        expectedVersion,
+        current.version,
       );
     }
     // 화면 연동을 새로 넣거나 바꿀 때만 검증한다 (link_issue도 이 경로로 들어온다).
@@ -418,11 +423,17 @@ export class IssuesService {
       await this.assertScreenExists(current.projectId, dto.screenId);
     }
     // 기획 확정 가드(예외 없음). MCP든 대시보드(REST)든 여기 한 곳에서 동일하게 막힌다.
+    // 같은 호출에서 기획 연결도 바꾸면 **바뀐 뒤의 기획**으로 판정한다 — 옛 기획이
+    // approved라는 이유로 미확정 기획의 이슈가 착수되거나, 그 반대가 되지 않도록.
+    // (undefined = 변경 없음, null = 연결 해제 → 근거가 없으므로 차단)
     if (
       (dto.status === 'in_progress' || dto.status === 'done') &&
       dto.status !== current.status
     ) {
-      await this.assertPlanApprovedFor(current);
+      await this.assertPlanApprovedFor({
+        ...current,
+        planId: dto.planId !== undefined ? dto.planId : current.planId,
+      });
     }
     // 부모도 키(CH-12)로 올 수 있다 — create와 똑같이 id로 해석하고 검증한다.
     // undefined면 변경 없음, null이면 부모에서 분리.
@@ -437,25 +448,36 @@ export class IssuesService {
       const effort = (dto.effort ?? current.effort) as IssueLevel;
       priority = dto.priority ?? derivePriority(value, effort);
     }
-    const row = await this.prisma.issue.update({
-      where: { id },
-      data: {
-        title: dto.title,
-        body: dto.body,
-        type: dto.type,
-        status: dto.status,
-        value: dto.value,
-        effort: dto.effort,
-        priority,
-        labels: dto.labels ? JSON.stringify(dto.labels) : undefined,
-        parentId,
-        planId: dto.planId,
-        screenId: dto.screenId,
-        domainId: dto.domainId,
-        applicationId: dto.applicationId,
-        version: { increment: 1 },
-      },
-    });
+    const row = await this.prisma.issue
+      .update({
+        where:
+          expectedVersion !== undefined
+            ? { id, version: expectedVersion }
+            : { id },
+        data: {
+          title: dto.title,
+          body: dto.body,
+          type: dto.type,
+          status: dto.status,
+          value: dto.value,
+          effort: dto.effort,
+          priority,
+          labels: dto.labels ? JSON.stringify(dto.labels) : undefined,
+          parentId,
+          planId: dto.planId,
+          screenId: dto.screenId,
+          domainId: dto.domainId,
+          applicationId: dto.applicationId,
+          version: { increment: 1 },
+        },
+      })
+      .catch((err: unknown) => {
+        // 사전 확인과 이 쓰기 사이에 다른 쓰기가 version을 올렸다.
+        if (expectedVersion !== undefined && isRecordNotFound(err)) {
+          throw versionConflict(`이슈(${current.key ?? id})`, expectedVersion);
+        }
+        throw err;
+      });
     const issue = toIssue(row);
     // 상태 전이 / 링크 보강 / 일반 수정을 구분해 기록한다.
     const statusChanged = current.status !== row.status;

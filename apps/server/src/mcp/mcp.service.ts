@@ -45,6 +45,18 @@ const json = (data: unknown): ToolResult => ({
 });
 
 /**
+ * 낙관적 잠금용 version 인자. 대시보드는 If-Match로 보내고, 에이전트는 이 인자로 보낸다.
+ * 본문을 통째로 덮어쓰는 툴(update_issue)은 필수 — 읽은 뒤 사람이 고친 내용을 무음으로
+ * 지우지 않도록. 특정 필드만 바꾸는 툴(상태 전이·링크)은 선택.
+ */
+const VERSION_DESC =
+  '수정의 근거로 읽은 레코드의 version (조회 응답에 있다). 그사이 다른 곳에서 고쳤으면 충돌로 거부된다';
+const VERSION_REQUIRED = z.number().int().positive().describe(VERSION_DESC);
+const VERSION_OPTIONAL = VERSION_REQUIRED.optional().describe(
+  `${VERSION_DESC}. 생략하면 잠금 없이 쓴다`,
+);
+
+/**
  * 와이어프레임 목록에서 HTML 본문을 뺀다.
  * 화면 하나가 수 KB라 전부 실으면 컨텍스트를 통째로 잡아먹는다. 에이전트가 필요한 건
  * 화면 id(screens)뿐이고, 본문은 get_wireframe으로 따로 읽는다.
@@ -634,13 +646,16 @@ export class McpService {
           .string()
           .describe('이슈 id(cuid) 또는 사람 키(예: CH-12) 둘 다 가능'),
         status: z.enum(ISSUE_STATUS),
+        version: VERSION_OPTIONAL,
       },
       // 기획 확정 가드는 issues.update가 전 경로 공통으로 강제한다.
       async (args) =>
         json(
-          await this.issues.update(args.issueId as string, {
-            status: args.status as IssueStatus,
-          }),
+          await this.issues.update(
+            args.issueId as string,
+            { status: args.status as IssueStatus },
+            args.version as number | undefined,
+          ),
         ),
     );
 
@@ -656,23 +671,29 @@ export class McpService {
           .optional()
           .describe('관련 화면 — 프로토타입의 data-screen 값'),
         domainId: z.string().optional().describe('관련 도메인의 id'),
+        version: VERSION_OPTIONAL,
       },
       async (args) =>
         json(
-          await this.issues.update(args.issueId as string, {
-            planId: args.planId as string | undefined,
-            screenId: args.screenId as string | undefined,
-            domainId: args.domainId as string | undefined,
-          }),
+          await this.issues.update(
+            args.issueId as string,
+            {
+              planId: args.planId as string | undefined,
+              screenId: args.screenId as string | undefined,
+              domainId: args.domainId as string | undefined,
+            },
+            args.version as number | undefined,
+          ),
         ),
     );
 
     this.tool(
       server,
       'update_issue',
-      '이슈의 제목·본문·타입(epic/task)·가치(value)·노력(effort)·라벨·부모를 수정한다. value/effort를 바꾸면 우선순위가 자동 재산출된다. (상태 변경은 update_issue_status, 연동은 link_issue.) 주지 않은 필드는 유지된다.',
+      '이슈의 제목·본문·타입(epic/task)·가치(value)·노력(effort)·라벨·부모를 수정한다. value/effort를 바꾸면 우선순위가 자동 재산출된다. (상태 변경은 update_issue_status, 연동은 link_issue.) 주지 않은 필드는 유지된다. ⚠️ 낙관적 잠금: 수정의 근거로 읽은 이슈의 version을 반드시 넘긴다(get_issue/get_project_context/list_issues 응답의 version). 그사이 대시보드나 다른 세션이 고쳤으면 충돌로 거부된다 — 그때는 다시 읽고 그 변경을 보존하도록 병합한 뒤 새 version으로 재시도하라.',
       {
         issueId: z.string(),
+        version: VERSION_REQUIRED,
         title: z.string().optional(),
         body: z.string().optional(),
         type: z.enum(ISSUE_TYPE).optional().describe('epic 또는 task'),
@@ -684,16 +705,20 @@ export class McpService {
       },
       async (args) =>
         json(
-          await this.issues.update(args.issueId as string, {
-            title: args.title as string | undefined,
-            body: args.body as string | undefined,
-            type: args.type as IssueType | undefined,
-            value: args.value as IssueLevel | undefined,
-            effort: args.effort as IssueLevel | undefined,
-            priority: args.priority as IssuePriority | undefined,
-            labels: args.labels as string[] | undefined,
-            parentId: args.parentId as string | undefined,
-          }),
+          await this.issues.update(
+            args.issueId as string,
+            {
+              title: args.title as string | undefined,
+              body: args.body as string | undefined,
+              type: args.type as IssueType | undefined,
+              value: args.value as IssueLevel | undefined,
+              effort: args.effort as IssueLevel | undefined,
+              priority: args.priority as IssuePriority | undefined,
+              labels: args.labels as string[] | undefined,
+              parentId: args.parentId as string | undefined,
+            },
+            args.version as number,
+          ),
         ),
     );
 
@@ -711,21 +736,40 @@ export class McpService {
     this.tool(
       server,
       'update_plan',
-      '기존 기획서 작업본을 수정한다(덮어쓰기). 초안 편집은 버전을 쌓지 않아 잦은 수정에 효율적이다. status를 "approved"로 바꾸면 그 시점이 자동으로 마일스톤 버전이 된다. 기획 개정은 create_plan(새 기획)이 아니라 이 툴을 써라. 주지 않은 필드는 유지된다.',
+      '기존 기획서 작업본을 수정한다(덮어쓰기). 초안 편집은 버전을 쌓지 않아 잦은 수정에 효율적이다. status를 "approved"로 바꾸면 그 시점이 자동으로 마일스톤 버전이 된다. 기획 개정은 create_plan(새 기획)이 아니라 이 툴을 써라. 주지 않은 필드는 유지된다. ⚠️ 낙관적 잠금: title/content를 바꿀 때는 수정의 근거로 읽은 기획의 version이 필수다(get_plan/get_project_context 응답). 그사이 다른 곳에서 고쳤으면 충돌로 거부된다 — 다시 읽고 병합한 뒤 재시도하라. status만 바꿀 때는 생략할 수 있다.',
       {
         planId: z.string(),
         title: z.string().optional(),
         content: z.string().optional().describe('마크다운 기획서 본문(전체 교체)'),
         status: z.enum(PLAN_STATUS).optional(),
-      },
-      async (args) =>
-        json(
-          await this.plans.update(args.planId as string, {
-            title: args.title as string | undefined,
-            content: args.content as string | undefined,
-            status: args.status as PlanStatus | undefined,
-          }),
+        version: VERSION_OPTIONAL.describe(
+          '수정의 근거로 읽은 기획의 version. title/content를 바꿀 때는 필수',
         ),
+      },
+      async (args) => {
+        const version = args.version as number | undefined;
+        // 본문 덮어쓰기는 반드시 잠금을 건다 — 대시보드 편집을 무음으로 지우지 않도록.
+        if (
+          version === undefined &&
+          (args.title !== undefined || args.content !== undefined)
+        ) {
+          throw new Error(
+            'update_plan으로 title/content를 바꿀 때는 version이 필수입니다. ' +
+              'get_plan으로 최신 기획을 읽고 그 version을 넘기세요.',
+          );
+        }
+        return json(
+          await this.plans.update(
+            args.planId as string,
+            {
+              title: args.title as string | undefined,
+              content: args.content as string | undefined,
+              status: args.status as PlanStatus | undefined,
+            },
+            version,
+          ),
+        );
+      },
     );
 
     this.tool(
@@ -734,7 +778,10 @@ export class McpService {
       '현재 기획 작업본을 마일스톤 버전으로 고정한다(이력에 새 버전 추가). **승인된(approved) 기획만 대상** — 초안(draft)은 이력을 남기지 않는다(확정 후 사용). 승인본의 의미 있는 시점(범위 확정 등)에만 사용하라.',
       {
         planId: z.string(),
-        label: z.string().optional().describe('버전 이름/사유 (예: "MVP 범위 확정")'),
+        label: z
+          .string()
+          .optional()
+          .describe('버전 이름/사유 (예: "MVP 범위 확정")'),
       },
       async (args) =>
         json(

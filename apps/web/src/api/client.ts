@@ -18,6 +18,17 @@ import type {
 
 const BASE = '/api';
 
+/** 서버 오류. status로 409(버전 충돌)·403(기획 확정 가드) 등을 구분한다. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
@@ -39,7 +50,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* JSON이 아니면 원문 사용 */
     }
-    throw new Error(message || `${res.status} ${res.statusText}`);
+    throw new ApiError(message || `${res.status} ${res.statusText}`, res.status);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

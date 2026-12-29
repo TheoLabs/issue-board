@@ -12,9 +12,10 @@ import type {
   IssuePriority,
   IssueType,
   IssueLevel,
+  UpdateIssueDto,
 } from '@issue-board/shared';
 import { ISSUE_STATUS, ISSUE_PRIORITY } from '@issue-board/shared';
-import { api } from './api/client';
+import { api, ApiError } from './api/client';
 import { useTheme } from './theme';
 import { useBoardEvents } from './api/useBoardEvents';
 import { IssueBoard } from './components/IssueBoard';
@@ -281,39 +282,54 @@ export function App() {
     }
   }, [location.pathname, navigate, tab]);
 
-  // selectedIssue는 issues에서 파생되므로 setIssues만 하면 드로어도 자동 갱신됨
-  // 착수/완료 전이는 서버의 기획 확정 가드에 막힐 수 있다(403) — 사유를 그대로 보여준다.
-  const changeStatus = useCallback((issue: Issue, status: IssueStatus) => {
-    api
-      .updateIssue(issue.id, { status }, issue.version)
-      .then((updated) => {
-        setIssues((cur) => cur.map((i) => (i.id === updated.id ? updated : i)));
-      })
-      .catch((e: unknown) => {
-        setNotice(e instanceof Error ? e.message : String(e));
-      });
-  }, []);
-
-  const changeLevel = useCallback(
-    (issue: Issue, field: 'value' | 'effort', level: IssueLevel) => {
+  // selectedIssue는 issues에서 파생되므로 setIssues만 하면 드로어도 자동 갱신됨.
+  // 이슈 수정은 모두 이 경로로 보낸다 — 실패를 조용히 삼키지 않기 위해서다.
+  //  - 403: 기획 확정 가드(착수/완료 전이) — 사유를 그대로 보여준다.
+  //  - 409: 그사이 에이전트(MCP)나 다른 탭이 고쳤다 — 사유를 보여주고 최신본을 다시
+  //    불러온다. 사용자의 조작은 반영되지 않았으므로 최신 내용을 보고 다시 하게 한다.
+  const writeIssue = useCallback(
+    (issue: Issue, dto: UpdateIssueDto) => {
       api
-        .updateIssue(issue.id, { [field]: level }, issue.version)
+        .updateIssue(issue.id, dto, issue.version)
         .then((updated) => {
           setIssues((cur) =>
             cur.map((i) => (i.id === updated.id ? updated : i)),
           );
+        })
+        .catch((e: unknown) => {
+          const conflict = e instanceof ApiError && e.status === 409;
+          setNotice(
+            conflict
+              ? '그사이 다른 곳(Claude 세션·다른 탭)에서 이 이슈가 수정돼 반영하지 못했습니다. 최신 내용을 불러왔으니 다시 시도하세요.'
+              : e instanceof Error
+                ? e.message
+                : String(e),
+          );
+          if (conflict) loadProject(issue.projectId);
         });
     },
-    [],
+    [loadProject],
   );
 
-  const toggleCheckbox = useCallback((issue: Issue, index: number) => {
-    const newBody = toggleChecklistLine(issue.body, index);
-    if (newBody === issue.body) return;
-    api.updateIssue(issue.id, { body: newBody }, issue.version).then((updated) => {
-      setIssues((cur) => cur.map((i) => (i.id === updated.id ? updated : i)));
-    });
-  }, []);
+  const changeStatus = useCallback(
+    (issue: Issue, status: IssueStatus) => writeIssue(issue, { status }),
+    [writeIssue],
+  );
+
+  const changeLevel = useCallback(
+    (issue: Issue, field: 'value' | 'effort', level: IssueLevel) =>
+      writeIssue(issue, { [field]: level }),
+    [writeIssue],
+  );
+
+  const toggleCheckbox = useCallback(
+    (issue: Issue, index: number) => {
+      const newBody = toggleChecklistLine(issue.body, index);
+      if (newBody === issue.body) return;
+      writeIssue(issue, { body: newBody });
+    },
+    [writeIssue],
+  );
 
   const viewPlan = useCallback(
     (planId: string) => navigate('/plans/' + planId),

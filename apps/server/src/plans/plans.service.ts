@@ -1,5 +1,4 @@
 import {
-  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -14,6 +13,7 @@ import type { Plan as PrismaPlan } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityService } from '../activity/activity.service';
 import { toPlan, toPlanVersion } from '../common/mappers';
+import { isRecordNotFound, versionConflict } from '../common/optimistic-lock';
 
 @Injectable()
 export class PlansService {
@@ -81,21 +81,34 @@ export class PlansService {
   ): Promise<Plan> {
     const current = await this.prisma.plan.findUnique({ where: { id } });
     if (!current) throw new NotFoundException(`Plan ${id} not found`);
+    // 빠른 실패용 사전 확인. 진짜 보장은 아래 조건부 update(where에 version)가 한다.
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
-      throw new ConflictException(
-        `Version conflict: expected ${expectedVersion}, got ${current.version}`,
+      throw versionConflict(
+        `기획 "${current.title}"`,
+        expectedVersion,
+        current.version,
       );
     }
-    const row = await this.prisma.plan.update({
-      where: { id },
-      data: {
-        title: dto.title,
-        content: dto.content,
-        status: dto.status,
-        applicationId: dto.applicationId,
-        version: { increment: 1 },
-      },
-    });
+    const row = await this.prisma.plan
+      .update({
+        where:
+          expectedVersion !== undefined
+            ? { id, version: expectedVersion }
+            : { id },
+        data: {
+          title: dto.title,
+          content: dto.content,
+          status: dto.status,
+          applicationId: dto.applicationId,
+          version: { increment: 1 },
+        },
+      })
+      .catch((err: unknown) => {
+        if (expectedVersion !== undefined && isRecordNotFound(err)) {
+          throw versionConflict(`기획 "${current.title}"`, expectedVersion);
+        }
+        throw err;
+      });
 
     const becameApproved =
       dto.status === 'approved' && current.status !== 'approved';

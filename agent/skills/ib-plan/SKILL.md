@@ -44,7 +44,7 @@ $ARGUMENTS
    묻기**·`applicationId` 전달 규칙은 [application-model.md](../ib-shared/application-model.md).
 3. 기획 적재 — **신규인지 개정인지 구분**:
    - **새 기획**: `create_plan(projectId, title, content, applicationId)`.
-   - **기존 기획 개정**: `create_plan`으로 새로 만들지 말고 `update_plan(planId, content=<새 전체>)`로
+   - **기존 기획 개정**: `create_plan`으로 새로 만들지 말고 `update_plan(planId, content=<새 전체>, version=<get_plan의 version>)`로
      **작업본을 덮어쓴다**(초안 편집은 버전을 쌓지 않는다).
      - **변경은 본문 끝에 덧붙이지 말고 해당 섹션(1~9) 안에 녹인다.** 먼저 `get_plan`으로 현재
        본문을 읽고, 바뀐 내용을 알맞은 섹션·표·콜아웃에 반영해 **9섹션 템플릿을 유지한 채 전체를
