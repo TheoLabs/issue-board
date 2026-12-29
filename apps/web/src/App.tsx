@@ -988,6 +988,10 @@ export function App() {
                     onError={setNotice}
                     onCreate={createPlan}
                     onDelete={deletePlan}
+                    onOpenIssue={(id) => {
+                      const issue = issues.find((i) => i.id === id);
+                      if (issue) openIssue(issue);
+                    }}
                     createdId={createdId}
                   />
                 ))}

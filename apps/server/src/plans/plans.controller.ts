@@ -10,10 +10,14 @@ import {
 } from '@nestjs/common';
 import type { CreatePlanDto, UpdatePlanDto } from '@issue-board/shared';
 import { PlansService } from './plans.service';
+import { PlanSyncService } from './plan-sync.service';
 
 @Controller()
 export class PlansController {
-  constructor(private readonly plans: PlansService) {}
+  constructor(
+    private readonly plans: PlansService,
+    private readonly planSync: PlanSyncService,
+  ) {}
 
   @Get('projects/:projectId/plans')
   listByProject(@Param('projectId') projectId: string) {
@@ -53,6 +57,39 @@ export class PlansController {
   ) {
     const expectedVersion = ifMatch ? Number(ifMatch) : undefined;
     return this.plans.update(id, dto, expectedVersion);
+  }
+
+  /** 이 기획의 마지막 이슈 맞춤 결과. 없으면 null */
+  @Get('plans/:id/sync')
+  async sync(@Param('id') id: string) {
+    return { sync: await this.planSync.latest(id) };
+  }
+
+  /** 이슈 맞춤을 (다시) 시작한다. 결과는 plan:changed 이벤트 뒤 위 GET으로 읽는다. */
+  @Post('plans/:id/sync')
+  async startSync(@Param('id') id: string) {
+    await this.planSync.start(id);
+  }
+
+  /** "이슈에 영향 없음" — 이슈는 그대로 두고 재동기화 신호만 끈다. */
+  @Post('plans/:id/synced')
+  markSynced(@Param('id') id: string, @Headers('if-match') ifMatch: string) {
+    return this.plans.markSynced(id, Number(ifMatch));
+  }
+
+  @Post('sync-changes/:id/apply')
+  applyChange(@Param('id') id: string) {
+    return this.planSync.apply(id);
+  }
+
+  @Post('sync-changes/:id/dismiss')
+  dismissChange(@Param('id') id: string) {
+    return this.planSync.dismiss(id);
+  }
+
+  @Post('sync-changes/:id/revert')
+  revertChange(@Param('id') id: string) {
+    return this.planSync.revert(id);
   }
 
   @Delete('plans/:id')

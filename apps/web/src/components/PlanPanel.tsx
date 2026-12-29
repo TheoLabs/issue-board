@@ -6,6 +6,7 @@ import { api, writeErrorMessage } from '../api/client';
 import { Markdown } from './Markdown';
 import { Select } from './Select';
 import { DocEditor } from './DocEditor';
+import { PlanSyncPanel } from './PlanSyncPanel';
 import { EditableDoc } from './EditableDoc';
 
 /** 마크다운에서 h2(## ) 섹션 목차 추출 (Markdown의 sec-N id와 순서 일치) */
@@ -66,6 +67,7 @@ export function PlanPanel({
   onError,
   onCreate,
   onDelete,
+  onOpenIssue,
   createdId,
 }: {
   plans: Plan[];
@@ -77,6 +79,7 @@ export function PlanPanel({
   onError: (message: string) => void;
   onCreate: () => void;
   onDelete: (plan: Plan) => void;
+  onOpenIssue: (issueId: string) => void;
   /** 방금 만든 기획 — 제목부터 쓰도록 선택해 둔다 */
   createdId: string | null;
 }) {
@@ -232,7 +235,12 @@ export function PlanPanel({
 
   // 상세는 별도 전체 페이지로 (목록 대신 표시)
   if (openPlan) {
-    const layout = (titleNode: ReactNode, bodyNode: ReactNode, status: ReactNode) => (
+    const layout = (
+      titleNode: ReactNode,
+      bodyNode: ReactNode,
+      status: ReactNode,
+      dirty = false,
+    ) => (
       <div className="plan-page">
         <button className="back-btn" onClick={onClose}>
           ← 기획 목록
@@ -247,7 +255,11 @@ export function PlanPanel({
                 ariaLabel="기획 상태 변경"
                 triggerClassName={STATUS_TONE[openPlan.status]}
                 value={openPlan.status}
-                onChange={(v) => changeStatus(v as PlanStatus)}
+                onChange={(v) => {
+                  // 화면의 글과 확정되는 글이 달라지면 안 된다.
+                  if (dirty) onError('저장하지 않은 수정이 있습니다. 먼저 저장하거나 취소하세요.');
+                  else void changeStatus(v as PlanStatus);
+                }}
                 options={PLAN_STATUS.map((s) => ({
                   value: s,
                   label: STATUS_LABEL[s],
@@ -275,11 +287,13 @@ export function PlanPanel({
             <button
               className="link-btn snapshot-btn"
               onClick={saveSnapshot}
-              disabled={openPlan.status !== 'approved'}
+              disabled={openPlan.status !== 'approved' || dirty}
               title={
                 openPlan.status !== 'approved'
                   ? '승인된 기획만 버전 이력을 남깁니다 (확정 후 사용)'
-                  : '현재 작업본을 버전으로 저장'
+                  : dirty
+                    ? '수정한 내용을 먼저 저장하세요'
+                    : '현재 작업본을 버전으로 저장'
               }
             >
               📌 버전 저장
@@ -291,13 +305,13 @@ export function PlanPanel({
           </div>
         </div>
 
-        {openPlan.needsSync && (
-          <div className="plan-sync-banner" role="status">
-            <strong>이슈 재동기화 필요</strong> — {openPlan.syncReason}. 진행 중인
-            이슈는 그대로 두었습니다. Claude Code에서 <code>/ib-sync</code>를 실행해
-            이슈를 이 기획에 다시 맞추세요.
-          </div>
-        )}
+        <PlanSyncPanel
+          key={openPlan.id}
+          plan={openPlan}
+          onChanged={onChanged}
+          onError={onError}
+          onOpenIssue={onOpenIssue}
+        />
 
         <div className="plan-doc">
           <div className="plan-page-body">{bodyNode}</div>
@@ -337,6 +351,7 @@ export function PlanPanel({
         version={openPlan.version}
         selectTitle={createdId === openPlan.id}
         hideTopTitle
+        manual
         onSave={async ({ title, body }, version) => {
           const saved = await api.updatePlan(openPlan.id, { title, content: body }, version);
           onChanged();
@@ -345,10 +360,10 @@ export function PlanPanel({
         onStale={onChanged}
         onConflict={() => setEditingId(openPlan.id)}
       >
-        {({ title, body, status, markdown }) => (
+        {({ title, body, status, markdown, dirty }) => (
           <>
             <Sync value={markdown} onChange={setLiveMarkdown} />
-            {layout(title, body, status)}
+            {layout(title, body, status, dirty)}
           </>
         )}
       </EditableDoc>

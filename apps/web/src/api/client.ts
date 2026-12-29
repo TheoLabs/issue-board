@@ -2,6 +2,7 @@ import type {
   Project,
   Application,
   Plan,
+  PlanSync,
   PlanVersion,
   Issue,
   Wireframe,
@@ -102,6 +103,14 @@ export const api = {
   deleteApplication: (id: string) => send<void>('DELETE', `/applications/${id}`),
   createPlan: (projectId: string, dto: CreatePlanDto) =>
     send<Plan>('POST', `/projects/${projectId}/plans`, dto),
+  getPlanSync: (planId: string) =>
+    req<{ sync: PlanSync | null }>(`/plans/${planId}/sync`).then((r) => r.sync),
+  startPlanSync: (planId: string) => send<void>('POST', `/plans/${planId}/sync`),
+  /** 이슈는 그대로 두고 재동기화 신호만 끈다 */
+  markPlanSynced: (planId: string, version: number) =>
+    send<Plan>('POST', `/plans/${planId}/synced`, undefined, String(version)),
+  resolveSyncChange: (id: string, action: 'apply' | 'dismiss' | 'revert') =>
+    send<void>('POST', `/sync-changes/${id}/${action}`),
   deletePlan: (id: string) =>
     send<{ deletedIssues: number }>('DELETE', `/plans/${id}`),
   createIssue: (projectId: string, dto: CreateIssueDto) =>

@@ -157,11 +157,15 @@ model Plan {
   // 막는 장치가 아니라 신호다 — 진행 중 이슈는 그대로 둔다.
   needsSync  Boolean  @default(false)
   syncReason String?  @db.VarChar(300)
+  // 이슈가 마지막으로 기획과 맞아 있던 때의 내용 JSON: { title, content, at }. 신호가 켜질 때 담고
+  // 꺼질 때 비운다. 여러 번 고쳐도 그동안의 변화 전체를 이슈와 비교하기 위한 기준이다.
+  syncBase      String?      @db.LongText
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   issues   Issue[]
   versions PlanVersion[]
+  syncs    PlanSync[]
 
   @@index([projectId])
   @@index([applicationId])
@@ -182,6 +186,49 @@ model PlanVersion {
 
   @@unique([planId, version])
   @@index([planId])
+}
+
+// 확정 기획을 저장했을 때 Claude가 변경의 뜻을 판정하고 이슈를 맞춘 작업 한 번.
+model PlanSync {
+  id        String   @id @default(cuid())
+  planId    String
+  plan      Plan     @relation(fields: [planId], references: [id], onDelete: Cascade)
+  // running | applying | done | error | superseded(더 새 저장·동기화로 무효)
+  status    String   @default("running")
+  // none(오타·표현) | business(요구사항이 바뀜). 판정 전이면 null
+  verdict   String?
+  summary   String?  @db.Text
+  error     String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  changes IssueSyncChange[]
+
+  @@index([planId, createdAt])
+}
+
+// 동기화가 이슈 하나에 한(또는 제안한) 변경. 전후를 모두 담아 비교하고 되돌린다.
+model IssueSyncChange {
+  id        String   @id @default(cuid())
+  syncId    String
+  sync      PlanSync @relation(fields: [syncId], references: [id], onDelete: Cascade)
+  sequence  Int
+  // update | create | delete
+  kind      String
+  // proposed(확인 대기) | applied | dismissed(반영 안 함) | reverted | superseded
+  state     String
+  reason    String   @db.Text
+  // FK가 아니다 — 이슈를 지워도 무엇을 했는지 남긴다. create는 만든 뒤에 채운다.
+  issueId   String?
+  issueKey  String?
+  // JSON: { title, body } — create는 before가 null, delete는 after가 null
+  before    String?  @db.LongText
+  // create는 { title, body, type, value, effort, labels, parentId?, parentChangeId? }
+  after     String?  @db.LongText
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([syncId])
 }
 
 model Issue {

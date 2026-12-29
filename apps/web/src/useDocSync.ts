@@ -16,6 +16,8 @@ interface State extends Doc {
   error: string | null;
   /** 같은 곳을 다른 쪽도 고쳤다 */
   conflict: boolean;
+  /** (수동 저장) 저장을 눌렀고 아직 끝나지 않았다 */
+  asked: boolean;
 }
 
 const same = (a: Doc, b: Doc) => a.title === b.title && a.body === b.body;
@@ -35,17 +37,21 @@ function adopt(s: State, saved: Doc & { version: number }): State {
 
 /**
  * 화면에서 고친 제목·본문을 잠깐 모았다가 자동 저장하고, 밖에서 바뀐 내용과 합친다.
- * 저장 전 내용은 브라우저에도 남긴다. 저장하지 못한 채 떠났다면 다시 열 때 이어서 저장한다.
+ * 저장 전 내용은 브라우저에도 남긴다. 저장하지 못한 채 떠났다면 다시 열 때 이어진다.
+ * manual이면 자동 저장만 빼고 같다 — 저장이 뒤따르는 일을 일으키는 문서(기획)에 쓴다.
  */
 export function useDocSync({
   id,
   saved,
+  manual,
   onSave,
   onStale,
   onConflict,
 }: {
   id: string;
   saved: Doc & { version: number };
+  /** 자동으로 저장하지 않고 save()를 기다린다 */
+  manual: boolean;
   /** version을 근거로 저장하고 새 version을 돌려준다 */
   onSave: (doc: Doc, version: number) => Promise<number>;
   /** 내 version이 낡았다 — 최신본을 다시 받아 달라 */
@@ -55,7 +61,7 @@ export function useDocSync({
 }) {
   const [state, setState] = useState<State>(() => {
     const now = { title: saved.title, body: saved.body };
-    const rest = { sending: null, failed: null, error: null, conflict: false };
+    const rest = { sending: null, failed: null, error: null, conflict: false, asked: false };
     const draft = readDraft(id);
     if (!draft) return { ...now, base: now, version: saved.version, ...rest };
     const { base, title, body } = draft;
@@ -88,6 +94,7 @@ export function useDocSync({
       apply((s) => ({
         ...s,
         sending: null,
+        asked: false,
         ...(next > s.version ? { base: sent, version: next } : {}),
       }));
     } catch (e) {
@@ -96,6 +103,7 @@ export function useDocSync({
         ...s,
         sending: null,
         // 저장하는 사이 이미 최신본을 받았다면 바로 다시 보낸다.
+        asked: stale && s.asked, // 낡았을 뿐이면 최신본과 합친 뒤 이어서 저장한다
         failed: stale ? (s.version > version ? null : 'stale') : 'error',
         error: stale ? null : e instanceof Error ? e.message : String(e),
       }));
@@ -117,28 +125,29 @@ export function useDocSync({
     }
     // 제목은 비워 둘 수 없다. 다시 쓸 때까지 기다린다.
     if (state.sending || state.failed || !state.title.trim()) return;
-    const timer = window.setTimeout(() => void send(), SAVE_DELAY_MS);
+    if (manual && !state.asked) return;
+    const timer = window.setTimeout(() => void send(), manual ? 0 : SAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [id, dirty, state, send]);
+  }, [id, dirty, state, send, manual]);
 
-  // 다른 화면으로 떠날 때 모으던 것을 바로 저장한다.
+  // 다른 화면으로 떠날 때 모으던 것을 바로 저장한다. 수동 저장이면 초안으로만 남긴다.
   useEffect(
     () => () => {
       const s = ref.current;
       if (s.conflict || s.sending || !s.title.trim() || same(s, s.base)) return;
       writeDraft(id, { title: s.title, body: s.body, base: s.base });
-      void send();
+      if (!manual) void send();
     },
-    [id, send],
+    [id, send, manual],
   );
 
   const busy = dirty || state.sending !== null;
   useEffect(() => {
-    if (!busy) return;
+    if (!busy || manual) return; // 수동 저장은 초안이 남아 다시 열면 이어진다
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [busy]);
+  }, [busy, manual]);
 
   const update = useCallback(
     (patch: Partial<Doc>) =>
@@ -149,10 +158,25 @@ export function useDocSync({
       }),
     [apply],
   );
-  const retry = useCallback(
-    () => apply((s) => ({ ...s, failed: null, error: null })),
+  const save = useCallback(
+    () => apply((s) => ({ ...s, failed: null, error: null, asked: !same(s, s.base) })),
+    [apply],
+  );
+  const discard = useCallback(
+    () => apply((s) => ({ ...s, ...s.base, failed: null, error: null, asked: false })),
     [apply],
   );
 
-  return { title: state.title, body: state.body, busy, error: state.error, update, retry };
+  return {
+    title: state.title,
+    body: state.body,
+    busy,
+    dirty,
+    /** 저장하는 중 (수동 저장에서 누른 뒤 끝날 때까지) */
+    saving: state.sending !== null || state.asked,
+    error: state.error,
+    update,
+    save,
+    discard,
+  };
 }

@@ -1,6 +1,7 @@
 import {
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import type {
@@ -17,6 +18,7 @@ import {
   todayInTz,
 } from '../activity/activity.service';
 import { IssuesService } from '../issues/issues.service';
+import { PlanSyncService } from './plan-sync.service';
 import { toPlan, toPlanVersion } from '../common/mappers';
 import { isRecordNotFound, versionConflict } from '../common/optimistic-lock';
 import { assertProjectRefs } from '../common/project-refs';
@@ -25,15 +27,15 @@ import { requiredText } from '../common/text-guard';
 import { currentSource } from '../common/request-context';
 import { PLAN_STATUS } from '@issue-board/shared';
 
-const USER_EDIT_LABEL = '직접 수정';
-const USER_EDIT_WINDOW_MS = 10 * 60 * 1000;
-
 @Injectable()
 export class PlansService {
+  private readonly logger = new Logger(PlansService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly activity: ActivityService,
     private readonly issues: IssuesService,
+    private readonly planSync: PlanSyncService,
   ) {}
 
   async listByProject(projectId: string): Promise<Plan[]> {
@@ -131,6 +133,16 @@ export class PlansService {
             syncReason:
               `${current.status === 'approved' ? '확정본' : '초안'} 수정 ` +
               `(${todayInTz(DEFAULT_TZ)}) — 연결된 이슈 ${linkedIssues}개가 기획과 어긋났을 수 있습니다`,
+            // 신호가 이미 켜져 있으면 그대로 둔다 — 이슈는 아직 그때의 기획에 맞춰져 있다.
+            ...(current.needsSync
+              ? {}
+              : {
+                  syncBase: JSON.stringify({
+                    title: current.title,
+                    content: current.content,
+                    at: new Date().toISOString(),
+                  }),
+                }),
           }
         : {};
     const row = await this.prisma.plan
@@ -155,13 +167,14 @@ export class PlansService {
         throw err;
       });
 
+    const byUser = currentSource() === 'user';
     const becameApproved =
       dto.status === 'approved' && current.status !== 'approved';
     // 초안 편집은 이력을 남기지 않는다. 승인 전이·승인본 변경만 스냅샷.
     if (becameApproved) {
       await this.snapshot(row, '승인');
     } else if (current.status === 'approved' && contentChanged) {
-      await this.snapshotEdit(row);
+      await this.snapshot(row, byUser ? '직접 수정' : '수정');
     }
 
     const plan = toPlan(row);
@@ -176,6 +189,19 @@ export class PlansService {
         ? { status: { from: current.status, to: row.status } }
         : null,
     });
+    // 사람이 확정본을 저장하거나, 고친 초안을 확정하면 이슈를 맞춘다. 에이전트의 수정은 그
+    // 세션이 /ib-sync로 이어서 맞추므로 여기서 겹쳐 돌리지 않는다.
+    if (
+      byUser &&
+      row.status === 'approved' &&
+      row.needsSync &&
+      (contentChanged || becameApproved)
+    ) {
+      // 저장은 이미 끝났다. 시작에 실패해도 저장을 실패로 알리지 않는다(신호는 켜져 있다).
+      await this.planSync
+        .start(id)
+        .catch((err) => this.logger.error(`이슈 맞춤 시작 실패: ${String(err)}`));
+    }
     return plan;
   }
 
@@ -212,7 +238,7 @@ export class PlansService {
     if (!current) throw new NotFoundException(`Plan ${id} not found`);
     const { count } = await this.prisma.plan.updateMany({
       where: { id, version: expectedVersion },
-      data: { needsSync: false, syncReason: null },
+      data: { needsSync: false, syncReason: null, syncBase: null },
     });
     if (count === 0) {
       throw versionConflict(
@@ -221,6 +247,8 @@ export class PlansService {
         current.version,
       );
     }
+    // 이미 맞췄으니 진행 중이던 판정과 확인을 기다리던 제안은 더 볼 필요가 없다.
+    await this.planSync.close(id);
     const row = await this.prisma.plan.findUniqueOrThrow({ where: { id } });
     if (current.needsSync) {
       await this.activity.record({
@@ -281,29 +309,6 @@ export class PlansService {
     ];
     await this.issues.recomputeAncestors(survivingParents);
     return { deletedIssues: removed.length };
-  }
-
-  /**
-   * 확정본 수정을 이력에 남긴다. 대시보드는 쓰는 동안 자동 저장하므로, 사람의 연속된 수정은
-   * 10분 단위로 한 버전에 모은다 — 문장 하나 고칠 때마다 버전이 쌓이면 이력을 읽을 수 없다.
-   */
-  private async snapshotEdit(plan: PrismaPlan): Promise<void> {
-    if (currentSource() !== 'user') return this.snapshot(plan, '수정');
-    const latest = await this.prisma.planVersion.findFirst({
-      where: { planId: plan.id },
-      orderBy: { version: 'desc' },
-    });
-    if (
-      latest?.label === USER_EDIT_LABEL &&
-      Date.now() - latest.createdAt.getTime() < USER_EDIT_WINDOW_MS
-    ) {
-      await this.prisma.planVersion.update({
-        where: { id: latest.id },
-        data: { title: plan.title, content: plan.content },
-      });
-      return;
-    }
-    await this.snapshot(plan, USER_EDIT_LABEL);
   }
 
   /** 현재 작업본을 다음 마일스톤 번호로 스냅샷 */

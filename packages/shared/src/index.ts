@@ -99,6 +99,40 @@ export interface Plan {
   updatedAt: string;
 }
 
+export type PlanSyncStatus = 'running' | 'done' | 'error' | 'superseded';
+export type IssueSyncState =
+  | 'proposed'
+  | 'applied'
+  | 'dismissed'
+  | 'reverted'
+  | 'superseded';
+
+/** 동기화가 이슈 하나에 한(proposed면 제안한) 변경 */
+export interface IssueSyncChange {
+  id: string;
+  kind: 'update' | 'create' | 'delete';
+  state: IssueSyncState;
+  /** 기획의 무엇이 바뀌어 이 변경이 필요한지 */
+  reason: string;
+  issueId: string | null;
+  issueKey: string | null;
+  before: { title: string; body: string } | null;
+  after: { title: string; body: string } | null;
+}
+
+/** 기획을 저장했을 때 Claude가 변경의 뜻을 판정하고 이슈를 맞춘 작업 한 번 */
+export interface PlanSync {
+  id: string;
+  planId: string;
+  status: PlanSyncStatus;
+  /** none=오타·표현, business=요구사항이 바뀜 */
+  verdict: 'none' | 'business' | null;
+  summary: string | null;
+  error: string | null;
+  changes: IssueSyncChange[];
+  createdAt: string;
+}
+
 /** 기획 마일스톤 스냅샷 (승인/명시적 저장 시에만 생성) */
 export interface PlanVersion {
   id: string;

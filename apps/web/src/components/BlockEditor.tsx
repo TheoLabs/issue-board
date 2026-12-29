@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 // 묶음 전체(@milkdown/crepe)에는 쓰지 않는 수식·다이어그램·코드 편집기가 딸려 온다. 필요한 것만 담는다.
 import { CrepeBuilder } from '@milkdown/crepe/builder';
 import { blockEdit } from '@milkdown/crepe/feature/block-edit';
@@ -177,12 +177,15 @@ export default function BlockEditor({
   value,
   label,
   hideTopTitle,
+  flushRef,
   onChange,
 }: {
   value: string;
   label: string;
   /** 맨 위 H1을 숨긴다 (문서 제목이 따로 보이는 화면) */
   hideTopTitle: boolean;
+  /** 변경 알림은 조금 늦게 온다. 저장 직전에 불러 마지막 글자까지 넘겨받는다. */
+  flushRef: RefObject<(() => void) | null>;
   onChange: (markdown: string) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -235,6 +238,7 @@ export default function BlockEditor({
         );
       });
       ready = true;
+      flushRef.current = emit;
       crepeRef.current = crepe;
       // 만드는 사이 바깥 내용이 바뀌었을 수 있다.
       if (latestValue.current !== synced.current) {
@@ -247,9 +251,10 @@ export default function BlockEditor({
       if (ready) emit();
       disposed = true;
       crepeRef.current = null;
+      flushRef.current = null;
       void created.then(() => crepe.destroy());
     };
-  }, [label, hideTopTitle]);
+  }, [label, hideTopTitle, flushRef]);
 
   // 밖(Claude·다른 탭)에서 바뀐 내용을 반영하고 바뀐 곳을 반짝인다.
   useEffect(() => {

@@ -63,8 +63,9 @@ Service 한 곳에 있으므로 어느 경로로 쓰든 같은 규칙이 적용�
 |---|---|---|
 | `Project` | 프로젝트. 외부 세션 매칭의 기준 | `repoPath`(unique, cwd 절대경로) |
 | `Application` | 전달 표면(고객 앱·백오피스 등) | `key`, `issuePrefix`(이슈 키 접두사), `issueSeq`(앱별 순번 카운터) |
-| `Plan` | 기획서 작업본(마크다운 9섹션) | `status`(draft·approved·archived), `version`(낙관적 잠금), `needsSync`·`syncReason`(재동기화 신호) |
+| `Plan` | 기획서 작업본(마크다운 9섹션) | `status`(draft·approved·archived), `version`(낙관적 잠금), `needsSync`·`syncReason`(재동기화 신호), `syncBase`(이슈가 마지막으로 맞아 있던 내용) |
 | `PlanVersion` | 확정본 마일스톤 스냅샷 | `version`(마일스톤 번호, `Plan.version`과 별개), `label` |
+| `PlanSync` · `IssueSyncChange` | 기획 저장 뒤 이슈를 맞춘 작업과 이슈별 변경(4-8) | `status`, `verdict`, `summary` · `kind`, `state`, `before`·`after`(JSON) |
 | `Domain` | 엔티티/테이블 정의 (앱 공유) | `columns`·`lifecycle`(JSON), 이름 기준 upsert |
 | `Design` | 디자인 토큰 | `applicationId`(null = 프로젝트 공통), `tokens`(JSON) |
 | `Wireframe` | 화면 HTML (버전 누적) | `screens`(HTML의 `data-screen` id 목록), `sequence`(IA 순서), `version` |
@@ -120,7 +121,8 @@ Service 한 곳에 있으므로 어느 경로로 쓰든 같은 규칙이 적용�
   - 상태 전이·링크: 선택
 - 충돌 메시지는 "다시 읽고, 그사이 변경을 보존하도록 병합한 뒤 재시도"를 안내한다.
   대시보드는 409를 받으면 알리고 최신본을 다시 불러온다.
-- 기획·이슈 본문은 화면에서 바로 고치고 자동 저장한다(`EditableDoc` · `useDocSync`). 저장 형식은
+- 기획·이슈 본문은 화면에서 바로 고친다(`EditableDoc` · `useDocSync`). 이슈는 자동 저장하고, 기획은
+  저장이 이슈 맞춤(4-8)을 일으키므로 저장 버튼을 기다린다. 저장 형식은
   마크다운이고, 편집기(Milkdown)는 손대지 않은 블록의 원문을 그대로 둔다.
   - 그사이 다른 곳이 바뀌었으면 합치고(`merge.ts`), 같은 곳이 바뀌었으면 마크다운 편집기
     (`DocEditor`)를 열어 어느 쪽으로 이어갈지 고르게 한다.
@@ -152,13 +154,31 @@ MCP·REST의 이슈 참조는 cuid와 키를 모두 받는다.
 | 기획 삭제 | 한 트랜잭션에서 **연결된 이슈와 함께 삭제**. 다른 기획에 속한 하위는 남고 상위 연결만 풀린다. 남은 상위는 다시 롤업한다 |
 
 확정 전이(draft→approved)는 `PlanVersion`에 "승인" 스냅샷을 남긴다. 확정본의 본문을 수정하면
-"수정" 스냅샷을 남긴다. 초안 편집은 이력을 쌓지 않는다. 웹은 자동 저장하므로 사람의 수정은
-10분 단위로 "직접 수정" 한 버전에 모은다. 활동 로그의 `updated`도 같은 기준으로 모은다.
+"수정" 스냅샷을 남긴다. 초안 편집은 이력을 쌓지 않는다. 웹에서 저장한 것은 "직접 수정"으로
+표시한다. 이슈는 자동 저장하므로 사람이 이어서 고친 `updated` 활동은 10분 단위로 한 건에 모은다.
 
 ### 4-7. 디자인 상속
 디자인은 앱마다 하나다. 앱 전용 디자인이 없으면 프로젝트 공통 디자인을 이어받는다
 (`get_design` 응답의 `inherited: true`). 와이어프레임에는 강조색·모서리 반경·본문 폰트만 반영하고
 면은 그레이스케일 lo-fi로 둔다 (`ib-shared/wireframe-style.md`의 "디자인 토큰 반영").
+
+### 4-8. 기획 저장 → 이슈 자동 맞춤
+웹에서 확정 기획을 저장하거나 고친 초안을 확정하면 `PlanSyncService`가 `claude -p`(도구·MCP 끔)로
+바뀐 뜻을 판정한다. 저장은 기다리지 않고 끝나며, 결과는 `plan:changed` 뒤 `GET /plans/:id/sync`로 읽는다.
+
+- Claude는 **판정과 문안만** 낸다. 무엇을 실제로 바꿀지는 서버가 정한다.
+
+| 판정 | 서버 동작 |
+|---|---|
+| 오타·표현 | 이슈는 그대로, 신호 해제 |
+| `todo` 이슈의 수정, 새 이슈 | 바로 반영 |
+| 진행 중·보류·완료 이슈의 수정, 삭제, 확신이 없는 것 | 제안으로 남기고 사람이 고른다 |
+
+- 비교 기준은 `syncBase`(신호가 켜지기 직전 내용)다. 맞추기 전에 여러 번 고쳐도 변화 전체를 본다.
+- 판정 중에 기획이 또 저장되면 먼저 돌던 판정은 버린다. 비교한 뒤 바뀐 이슈는 덮어쓰지 않는다.
+- 반영한 것은 전후를 남겨 되돌릴 수 있다. 그 뒤 사람이 고친 이슈와 삭제는 되돌리지 않는다.
+- 제안이 모두 처리되면 신호가 꺼진다. 실패하면 신호가 켜진 채 남아 다시 시도하거나 `/ib-sync`로 맞춘다.
+- MCP로 고친 기획은 자동으로 맞추지 않는다. 그 세션이 `/ib-sync`로 잇고, 웹에서는 "이슈 맞추기"로 시작한다.
 
 ---
 
@@ -180,6 +200,9 @@ GET    /projects/:id/plans                POST /projects/:id/plans
 GET    /plans/:id                         GET  /plans/:id/versions
 PATCH  /plans/:id          (If-Match)     POST /plans/:id/snapshot
 DELETE /plans/:id          → { deletedIssues }
+GET    /plans/:id/sync                    POST /plans/:id/sync     (이슈 맞춤 결과 · 시작)
+POST   /plans/:id/synced   (If-Match)     "이슈에 영향 없음"
+POST   /sync-changes/:id/apply | /dismiss | /revert
 
 # 이슈
 GET    /projects/:id/issues               POST /projects/:id/issues

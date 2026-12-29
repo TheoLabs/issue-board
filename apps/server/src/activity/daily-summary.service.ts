@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Injectable, Logger } from '@nestjs/common';
@@ -11,16 +10,10 @@ import type {
 } from '@issue-board/shared';
 import type { DailySummary as PrismaDailySummary } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { runClaude } from '../common/claude-cli';
 import { ActivityService } from './activity.service';
 
 const DEFAULT_TZ = 'Asia/Seoul';
-/** claude CLI 호출 타임아웃 (기본 2분) */
-const CLI_TIMEOUT_MS = Number(process.env.CLAUDE_CLI_TIMEOUT_MS ?? 120_000);
-/** claude 실행 경로 (PATH에 없을 수 있어 override 허용) */
-const CLI_BIN = process.env.CLAUDE_CLI_PATH ?? 'claude';
-/** 지정 시 --model 로 전달 (미지정이면 CLI 기본 모델) */
-const CLI_MODEL = process.env.CLAUDE_MODEL ?? '';
-
 const ENTITY_LABEL: Record<ActivityEntity, string> = {
   plan: '기획',
   domain: '도메인',
@@ -103,7 +96,7 @@ export class DailySummaryService {
 
     const prompt = buildPrompt(summary, projectName, workContext);
     try {
-      const { text, model } = await this.runClaude(prompt, project?.repoPath);
+      const { text, model } = await runClaude(prompt, { cwd: project?.repoPath });
       const content = text.trim();
       if (!content) throw new Error('claude 응답이 비어 있습니다.');
       return this.save(projectId, day, timezone, {
@@ -296,85 +289,6 @@ export class DailySummaryService {
       );
     }
     return lines;
-  }
-
-  /**
-   * claude CLI를 headless(print) 모드로 호출해 순수 텍스트 응답을 받는다.
-   * 프롬프트는 stdin으로 주입(인자 길이 제한 회피). MCP/도구는 쓰지 않는다.
-   */
-  private runClaude(
-    prompt: string,
-    cwd?: string | null,
-  ): Promise<{ text: string; model: string | null }> {
-    // 요약은 순수 텍스트 생성이다. 도구·MCP를 실제로 끈다(주석만으론 보장되지 않는다):
-    // cwd(repoPath)엔 보통 issue-board MCP를 가리키는 .mcp.json이 있고, 프롬프트엔 이슈 본문
-    // (사람·에이전트가 쓴 텍스트)이 들어간다. 그 텍스트가 지시처럼 읽혀 보드를 고치거나
-    // 저장소 파일을 읽지 못하도록 내장 도구는 없음(--tools ""), MCP 서버도 없음(--strict-mcp-config).
-    const args = [
-      '-p',
-      '--output-format',
-      'text',
-      '--tools',
-      '',
-      '--strict-mcp-config',
-    ];
-    if (CLI_MODEL) args.push('--model', CLI_MODEL);
-
-    // cwd는 실존 디렉토리일 때만(없는 repoPath면 spawn이 ENOENT). PATH는 GUI/최소 환경에서
-    // ~/.local/bin 등이 빠져 `spawn claude ENOENT`가 나므로 흔한 사용자 bin 경로를 보강한다.
-    const runCwd = cwd && existsSync(cwd) ? cwd : process.cwd();
-    const env = { ...process.env, PATH: augmentedPath() };
-
-    return new Promise((resolve, reject) => {
-      const child = spawn(CLI_BIN, args, {
-        cwd: runCwd,
-        env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-
-      let stdout = '';
-      let stderr = '';
-      let settled = false;
-
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        child.kill('SIGKILL');
-        reject(new Error(`claude CLI 응답 시간 초과 (${CLI_TIMEOUT_MS}ms)`));
-      }, CLI_TIMEOUT_MS);
-
-      child.stdout.on('data', (d: Buffer) => (stdout += d.toString()));
-      child.stderr.on('data', (d: Buffer) => (stderr += d.toString()));
-
-      child.on('error', (e) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(
-          new Error(
-            `claude CLI 실행 실패: ${e.message}. CLAUDE_CLI_PATH로 실행 경로를 지정하세요.`,
-          ),
-        );
-      });
-
-      child.on('close', (code) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (code === 0) {
-          resolve({ text: stdout, model: CLI_MODEL || null });
-        } else {
-          reject(
-            new Error(
-              `claude CLI 비정상 종료 (code ${code}): ${stderr.trim() || '출력 없음'}`,
-            ),
-          );
-        }
-      });
-
-      child.stdin.write(prompt);
-      child.stdin.end();
-    });
   }
 
   /**
@@ -632,24 +546,6 @@ const FALLBACK_TEMPLATE = [
   '### 4. 이슈 및 위험 요인',
   '(status=blocked 이슈 현황만. 없으면 "특이사항 없음".)',
 ].join('\n');
-
-/**
- * spawn용 PATH 보강. nest(GUI/watch)로 뜬 서버 프로세스엔 ~/.local/bin 등이 빠져
- * `spawn claude ENOENT`가 나기 쉽다. claude가 흔히 설치되는 경로들을 앞에 붙인다.
- */
-function augmentedPath(): string {
-  const home = process.env.HOME ?? '';
-  const extra = [
-    `${home}/.local/bin`,
-    `${home}/.bun/bin`,
-    `${home}/.npm-global/bin`,
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-    '/usr/bin',
-  ].filter(Boolean);
-  const current = (process.env.PATH ?? '').split(':').filter(Boolean);
-  return [...new Set([...extra, ...current])].join(':');
-}
 
 /** 타임존 tz에서의 오늘 (YYYY-MM-DD) */
 function todayInTz(tz: string): string {
