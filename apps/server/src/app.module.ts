@@ -11,7 +11,6 @@ import { WireframesModule } from './wireframes/wireframes.module';
 import { DomainsModule } from './domains/domains.module';
 import { DesignsModule } from './designs/designs.module';
 import { McpModule } from './mcp/mcp.module';
-import { ChatModule } from './chat/chat.module';
 
 @Module({
   imports: [
@@ -27,7 +26,6 @@ import { ChatModule } from './chat/chat.module';
     DomainsModule,
     DesignsModule,
     McpModule,
-    ChatModule,
   ],
 })
 export class AppModule {}

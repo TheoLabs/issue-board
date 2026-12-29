@@ -2,6 +2,7 @@ import './load-env'; // 다른 어떤 import보다 먼저 — .env를 process.en
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { Request, Response, NextFunction } from 'express';
 import { AppModule } from './app.module';
 import { requestContext } from './common/request-context';
@@ -9,7 +10,9 @@ import { localOnly } from './common/local-only';
 import { PrismaExceptionFilter } from './common/prisma-exception.filter';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // 기본 100KB는 긴 기획서·와이어프레임 HTML에 모자란다(한글은 글자당 3바이트).
+  app.useBodyParser('json', { limit: '2mb' });
 
   // 인증이 없으므로 로컬 요청만 받는다. 프론트는 Vite 프록시(/api)를 거치므로 CORS는 열지 않는다.
   app.use(localOnly);

@@ -4,6 +4,7 @@ import { PLAN_STATUS } from '@issue-board/shared';
 import { api, writeErrorMessage } from '../api/client';
 import { Markdown } from './Markdown';
 import { Select } from './Select';
+import { DocEditor, hasDraft } from './DocEditor';
 
 /** 마크다운에서 h2(## ) 섹션 목차 추출 (Markdown의 sec-N id와 순서 일치) */
 function extractToc(md: string): { id: string; text: string }[] {
@@ -63,6 +64,7 @@ export function PlanPanel({
   /** 쓰기 실패(확정 충돌 등)를 사용자에게 알린다. */
   onError: (message: string) => void;
 }) {
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [versions, setVersions] = useState<PlanVersion[]>([]);
   const [selected, setSelected] = useState<string>(CURRENT); // CURRENT 또는 PlanVersion.id
   const [reloadKey, setReloadKey] = useState(0);
@@ -175,6 +177,38 @@ export function PlanPanel({
     ? plans.filter((p) => p.title.toLowerCase().includes(q))
     : plans;
 
+  if (openPlan && editingId === openPlan.id) {
+    return (
+      <div className="plan-page">
+        <DocEditor
+          key={openPlan.id}
+          id={openPlan.id}
+          title={openPlan.title}
+          body={openPlan.content}
+          note={
+            openPlan.status === 'approved'
+              ? '확정된 기획입니다. 저장하면 버전 이력에 남고 확정 상태는 유지됩니다.'
+              : undefined
+          }
+          onSave={async ({ title, body }) => {
+            try {
+              await api.updatePlan(
+                openPlan.id,
+                { title, content: body },
+                openPlan.version,
+              );
+            } catch (e) {
+              refresh(); // 충돌이면 최신본을 받아야 편집기가 비교해 보여줄 수 있다
+              throw new Error(writeErrorMessage(e, '이 기획'));
+            }
+            refresh();
+          }}
+          onClose={() => setEditingId(null)}
+        />
+      </div>
+    );
+  }
+
   // 상세는 별도 전체 페이지로 (목록 대신 표시)
   if (openPlan) {
     return (
@@ -217,6 +251,14 @@ export function PlanPanel({
                 ]}
               />
             </div>
+            {selected === CURRENT && (
+              <button
+                className="link-btn"
+                onClick={() => setEditingId(openPlan.id)}
+              >
+                {hasDraft(openPlan.id) ? '이어서 수정' : '수정'}
+              </button>
+            )}
             <button
               className="link-btn snapshot-btn"
               onClick={saveSnapshot}
@@ -235,8 +277,8 @@ export function PlanPanel({
         {openPlan.needsSync && (
           <div className="plan-sync-banner" role="status">
             <strong>이슈 재동기화 필요</strong> — {openPlan.syncReason}. 진행 중인
-            이슈는 그대로 두었습니다. "Claude와 대화"에서 이슈를 맞춰 달라고 하거나,
-            터미널의 Claude Code에서 <code>/ib-sync</code>를 실행하세요.
+            이슈는 그대로 두었습니다. Claude Code에서 <code>/ib-sync</code>를 실행해
+            이슈를 이 기획에 다시 맞추세요.
           </div>
         )}
 

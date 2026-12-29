@@ -35,7 +35,6 @@ import { Overview } from './components/Overview';
 import { DailyReport } from './components/DailyReport';
 import { Erd } from './components/Erd';
 import { PlanPanel } from './components/PlanPanel';
-import { ChatPanel } from './components/ChatPanel';
 import { captureLive, shimmerChanges, type LiveSnapshot } from './shimmer';
 
 /** SSE 이벤트를 모으는 시간. 연속 쓰기 한 묶음을 한 번의 리로드로 합친다. */
@@ -112,7 +111,6 @@ export function App() {
   const [activeDomainId, setActiveDomainId] = useState<string | null>(null);
   // 서버가 거부한 동작의 사유를 띄우는 알림 (기획 확정 가드 등)
   const [notice, setNotice] = useState<string | null>(null);
-  const [chatOpen, setChatOpen] = useState(false);
   const [domainView, setDomainView] = useState<'table' | 'erd'>('table');
   const [issueView, setIssueView] = useState<'kanban' | 'table'>('table');
   // 라우팅: 탭·기획 상세는 URL 경로, 이슈 상세 드로어는 ?issue= 쿼리에서 파생
@@ -390,6 +388,20 @@ export function App() {
     [writeIssue],
   );
 
+  // 편집기가 실패를 직접 보여주고 쓰던 내용을 지키므로, 여기서는 알림 대신 throw한다.
+  const editIssue = useCallback(
+    async (issue: Issue, doc: { title: string; body: string }) => {
+      try {
+        await api.updateIssue(issue.id, doc, issue.version);
+      } catch (e) {
+        throw new Error(writeErrorMessage(e, '이 이슈'));
+      } finally {
+        loadProject(issue.projectId);
+      }
+    },
+    [loadProject],
+  );
+
   const toggleCheckbox = useCallback(
     (issue: Issue, index: number) => {
       const newBody = toggleChecklistLine(issue.body, index);
@@ -574,7 +586,7 @@ export function App() {
     })();
 
   return (
-    <div className={chatOpen && selectedId ? 'app app--chat' : 'app'}>
+    <div className="app">
       {notice && (
         <div className="notice" role="alert">
           <span>{notice}</span>
@@ -1032,27 +1044,9 @@ export function App() {
         )}
       </main>
 
-      {selectedId && (
-        <ChatPanel
-          key={selectedId}
-          projectId={selectedId}
-          open={chatOpen}
-          onClose={() => setChatOpen(false)}
-          context={{
-            applicationId: appActive ? selectedAppId : null,
-            planId: routePlanId,
-            issueId: selectedIssueId,
-          }}
-        />
-      )}
-      {selectedId && !chatOpen && (
-        <button className="chat-open" onClick={() => setChatOpen(true)}>
-          Claude와 대화
-        </button>
-      )}
-
       {selectedIssue && (
         <IssueDrawer
+          key={selectedIssue.id}
           issue={selectedIssue}
           linkedPlan={linkedPlan}
           linkedDomain={linkedDomain}
@@ -1077,6 +1071,7 @@ export function App() {
             selectedIssue.screenId && viewScreen(selectedIssue.screenId)
           }
           onToggleCheckbox={(index) => toggleCheckbox(selectedIssue, index)}
+          onEdit={(doc) => editIssue(selectedIssue, doc)}
         />
       )}
     </div>

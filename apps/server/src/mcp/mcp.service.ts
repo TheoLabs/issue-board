@@ -28,7 +28,6 @@ import { DomainsService } from '../domains/domains.service';
 import { DesignsService } from '../designs/designs.service';
 import { ActivityService } from '../activity/activity.service';
 import type { DesignTokens, Wireframe } from '@issue-board/shared';
-import { GUIDE_KINDS, readGuide, type GuideKind } from './guides';
 
 interface ToolResult {
   content: Array<{ type: 'text'; text: string }>;
@@ -66,34 +65,6 @@ const omitContent = (wireframes: Wireframe[]) =>
   wireframes.map(({ content: _content, ...rest }) => rest);
 
 /**
- * 대시보드 대화에 여는 기존 툴. 허용 목록이다 — 새 툴은 여기 적기 전까지 대화에 열리지 않는다.
- * 삭제·프로젝트 생성은 없다. list_projects·list_issues·get_project_context는 대화용 툴로 대신한다.
- */
-const CHAT_TOOLS = new Set([
-  'list_applications',
-  'get_plan',
-  'get_issue',
-  'list_wireframes',
-  'get_wireframe',
-  'list_domains',
-  'get_domain',
-  'get_design',
-  'get_daily_activity',
-  'create_application',
-  'create_plan',
-  'create_wireframe',
-  'create_domain',
-  'create_design',
-  'create_issue',
-  'update_issue_status',
-  'link_issue',
-  'update_issue',
-  'update_plan',
-  'mark_plan_synced',
-  'snapshot_plan',
-]);
-
-/**
  * 이슈보드를 로컬 MCP 서버로 노출한다. (docs/ARCHITECTURE.md §6)
  * 최초 생성(G3)과 다른 세션 연동(G4)이 모두 이 툴들로 이뤄진다.
  * REST 컨트롤러와 동일한 Service 계층을 공유 → 로직 중복 없음.
@@ -117,139 +88,6 @@ export class McpService {
     this.registerReadTools(server);
     this.registerWriteTools(server);
     return server;
-  }
-
-  /**
-   * 대시보드 대화용 서버. 같은 툴 구현을 쓰되 서버에서 범위를 좁힌다.
-   *  - CHAT_TOOLS만 등록한다(삭제 없음)
-   *  - update_plan에서 status를 뺀다 — 기획 확정은 착수 게이트라 사람이 누른다
-   *  - 모든 인자의 id가 이 프로젝트 소속인지 확인한다
-   */
-  createChatServer(projectId: string): McpServer {
-    const server = new McpServer({ name: 'issue-board-chat', version: '0.0.1' });
-    const register: LooseToolFn = (name, description, shape, handler) => {
-      if (!CHAT_TOOLS.has(name)) return;
-      let chatShape = shape;
-      let chatDescription = description;
-      if (name === 'update_plan') {
-        const { status: _status, ...rest } = shape;
-        chatShape = rest;
-        chatDescription += ' (이 대화에서는 status를 바꿀 수 없다.)';
-      }
-      this.tool(server, name, chatDescription, chatShape, async (args) =>
-        handler(await this.scopeToProject(projectId, args)),
-      );
-    };
-    const scoped = { tool: register } as unknown as McpServer;
-    this.registerReadTools(scoped);
-    this.registerWriteTools(scoped);
-    this.registerChatTools(server, projectId);
-    return server;
-  }
-
-  /** 인자의 참조가 이 프로젝트 것인지 확인하고, 이슈 키는 이 프로젝트 안에서 id로 푼다. */
-  private async scopeToProject(
-    projectId: string,
-    args: Record<string, unknown>,
-  ): Promise<Record<string, unknown>> {
-    const out = { ...args };
-    if (out.projectId !== undefined) out.projectId = projectId;
-    if (typeof out.issueId === 'string') {
-      out.issueId = await this.issues.resolveId(out.issueId, projectId);
-    }
-    const found = await Promise.all([
-      typeof out.issueId === 'string' && this.issues.get(out.issueId),
-      typeof out.planId === 'string' && this.plans.get(out.planId),
-      typeof out.domainId === 'string' && this.domains.get(out.domainId),
-      typeof out.wireframeId === 'string' &&
-        this.wireframes.get(out.wireframeId),
-    ]);
-    if (found.some((row) => row && row.projectId !== projectId)) {
-      throw new Error('다른 프로젝트의 항목에는 접근할 수 없습니다.');
-    }
-    return out;
-  }
-
-  /** 대화 전용 툴. 본문을 빼고 돌려줘 이슈가 많은 프로젝트에서도 컨텍스트를 넘기지 않는다. */
-  private registerChatTools(server: McpServer, projectId: string): void {
-    this.tool(
-      server,
-      'get_board_overview',
-      '이 프로젝트의 앱·기획·도메인·화면 목록과 이슈 상태별 개수를 본문 없이 반환한다. 대화를 시작할 때 먼저 읽어라. needsSync=true인 기획은 본문이 바뀌어 이슈가 어긋났을 수 있다.',
-      {},
-      async () => {
-        const [project, applications, plans, issues, wireframes, domains] =
-          await Promise.all([
-            this.projects.get(projectId),
-            this.applications.listByProject(projectId),
-            this.plans.listByProject(projectId),
-            this.issues.listByProject(projectId),
-            this.wireframes.listByProject(projectId),
-            this.domains.listByProject(projectId),
-          ]);
-        const issueCounts: Record<string, number> = {};
-        for (const i of issues) {
-          issueCounts[i.status] = (issueCounts[i.status] ?? 0) + 1;
-        }
-        return json({
-          project,
-          applications,
-          plans: plans.map(({ content: _content, ...rest }) => ({
-            ...rest,
-            issueCount: issues.filter((i) => i.planId === rest.id).length,
-          })),
-          domains: domains.map(({ id, name, description, status }) => ({
-            id,
-            name,
-            description,
-            status,
-          })),
-          wireframes: omitContent(wireframes),
-          issueCounts,
-        });
-      },
-    );
-
-    this.tool(
-      server,
-      'list_issues',
-      '이 프로젝트의 이슈 목록을 본문 없이 반환한다. 조건으로 좁힐 수 있다. 본문이 필요하면 get_issue로 읽거나, 기획 하나로 좁히고 includeBody=true를 준다.',
-      {
-        planId: z.string().optional(),
-        applicationId: z.string().optional(),
-        status: z.enum(ISSUE_STATUS).optional(),
-        query: z.string().optional().describe('제목·본문에 포함된 글자'),
-        includeBody: z.boolean().optional(),
-      },
-      async (args) => {
-        const q = (args.query as string | undefined)?.trim().toLowerCase();
-        const issues = (await this.issues.listByProject(projectId)).filter(
-          (i) =>
-            (!args.planId || i.planId === args.planId) &&
-            (!args.applicationId || i.applicationId === args.applicationId) &&
-            (!args.status || i.status === args.status) &&
-            (!q || `${i.title}\n${i.body}`.toLowerCase().includes(q)),
-        );
-        return json(
-          args.includeBody
-            ? issues
-            : issues.map(({ body: _body, ...rest }) => rest),
-        );
-      },
-    );
-
-    this.tool(
-      server,
-      'get_guide',
-      '이슈보드 산출물의 작성 규격을 반환한다. 해당 산출물을 만들거나 본문을 고치기 전에 읽어라. sync는 기획 개정 후 이슈를 맞추는 절차다.',
-      { kind: z.enum(GUIDE_KINDS) },
-      (args) =>
-        Promise.resolve({
-          content: [
-            { type: 'text' as const, text: readGuide(args.kind as GuideKind) },
-          ],
-        }),
-    );
   }
 
   /**
