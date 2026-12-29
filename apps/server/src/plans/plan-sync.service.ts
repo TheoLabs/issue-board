@@ -1,5 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import {
   BadRequestException,
   ConflictException,
@@ -21,6 +19,7 @@ import type {
   PlanSync as PrismaSync,
 } from '@prisma/client';
 import { ActivityService } from '../activity/activity.service';
+import { readSpec } from '../common/agent-spec';
 import { runClaudeJson } from '../common/claude-cli';
 import { requestContext } from '../common/request-context';
 import { EventsService } from '../events/events.service';
@@ -607,7 +606,7 @@ function buildPrompt(
     '- summary: 기획에서 바뀐 내용을 한두 문장으로. 이슈 몇 개를 바꿨다는 말은 쓰지 마라(화면이 따로 보여준다).',
     '',
     '## 새 이슈의 작성 규격',
-    loadIssueSpec(),
+    readSpec('issue-spec.md', FALLBACK_ISSUE_SPEC),
     '',
     ...(rejected.length
       ? [
@@ -638,15 +637,7 @@ function buildPrompt(
   ].join('\n');
 }
 
-/** 이슈 작성 규격(단일 원본). 못 읽으면 꼭 필요한 것만 알려 준다. */
-function loadIssueSpec(): string {
-  const path = [
-    resolve(process.cwd(), '../../agent/skills/ib-shared/issue-spec.md'),
-    resolve(process.cwd(), 'agent/skills/ib-shared/issue-spec.md'),
-  ].find((p) => existsSync(p));
-  if (path) return readFileSync(path, 'utf8');
-  return [
-    '제목은 `[영역] 동사구`. 본문은 한 줄 요약, `## 작업 내용`, `## 완료 조건`(`- [ ]` 체크박스) 순서.',
-    '태스크 하나에 프론트와 백엔드를 섞지 말고 labels에 front 또는 back 하나를 붙인다. 에픽에는 붙이지 않는다.',
-  ].join('\n');
-}
+const FALLBACK_ISSUE_SPEC = [
+  '제목은 `[영역] 동사구`. 본문은 한 줄 요약, `## 작업 내용`, `## 완료 조건`(`- [ ]` 체크박스) 순서.',
+  '태스크 하나에 프론트와 백엔드를 섞지 말고 labels에 front 또는 back 하나를 붙인다. 에픽에는 붙이지 않는다.',
+].join('\n');

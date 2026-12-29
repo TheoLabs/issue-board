@@ -18,6 +18,9 @@ import type {
   CreateApplicationDto,
   CreateIssueDto,
   CreatePlanDto,
+  PlanChatMessage,
+  PlanChatReply,
+  WritePlanDto,
   UpdateApplicationDto,
   UpdateDomainDto,
   UpdateProjectDto,
@@ -103,6 +106,10 @@ export const api = {
   deleteApplication: (id: string) => send<void>('DELETE', `/applications/${id}`),
   createPlan: (projectId: string, dto: CreatePlanDto) =>
     send<Plan>('POST', `/projects/${projectId}/plans`, dto),
+  planChat: (projectId: string, messages: PlanChatMessage[]) =>
+    send<PlanChatReply>('POST', `/projects/${projectId}/plan-chat`, { messages }),
+  writePlan: (projectId: string, dto: WritePlanDto) =>
+    send<Plan>('POST', `/projects/${projectId}/plan-chat/write`, dto),
   getPlanSync: (planId: string) =>
     req<{ sync: PlanSync | null }>(`/plans/${planId}/sync`).then((r) => r.sync),
   startPlanSync: (planId: string) => send<void>('POST', `/plans/${planId}/sync`),

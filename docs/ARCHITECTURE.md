@@ -200,6 +200,8 @@ GET    /projects/:id/plans                POST /projects/:id/plans
 GET    /plans/:id                         GET  /plans/:id/versions
 PATCH  /plans/:id          (If-Match)     POST /plans/:id/snapshot
 DELETE /plans/:id          → { deletedIssues }
+POST   /projects/:projectId/plan-chat      대화로 기획 만들기 — 되묻는 질문
+POST   /projects/:projectId/plan-chat/write  대화를 기획서로 정리해 초안 저장 (대화는 서버에 저장하지 않는다)
 GET    /plans/:id/sync                    POST /plans/:id/sync     (이슈 맞춤 결과 · 시작)
 POST   /plans/:id/synced   (If-Match)     "이슈에 영향 없음"
 POST   /sync-changes/:id/apply | /dismiss | /revert

@@ -35,7 +35,8 @@ import { DailyReport } from './components/DailyReport';
 import { Erd } from './components/Erd';
 import { PlanPanel } from './components/PlanPanel';
 import { ProjectDialog } from './components/ProjectDialog';
-import { ISSUE_TEMPLATE, PLAN_TEMPLATE } from './templates';
+import { NewPlanChat } from './components/NewPlanChat';
+import { ISSUE_TEMPLATE } from './templates';
 import { clearDraft } from './draft';
 import { captureLive, shimmerChanges, type LiveSnapshot } from './shimmer';
 
@@ -393,18 +394,18 @@ export function App() {
   const fail = (what: string) => (e: unknown) =>
     setNotice(writeErrorMessage(e, what));
 
-  const createPlan = () => {
+  const newPlan = () => navigate('/plans/new');
+  const showNewPlan = (plan: Plan) => {
+    setPlans((cur) => [plan, ...cur.filter((p) => p.id !== plan.id)]);
+    navigate('/plans/' + plan.id, { replace: true });
+  };
+  const createBlankPlan = () => {
     if (!selectedId) return;
     api
-      .createPlan(selectedId, {
-        title: '새 기획',
-        content: PLAN_TEMPLATE,
-        applicationId: appActive ? selectedAppId : null,
-      })
+      .createPlan(selectedId, { title: '새 기획', content: '', applicationId: appActive ? selectedAppId : null })
       .then((plan) => {
-        setPlans((cur) => [plan, ...cur.filter((p) => p.id !== plan.id)]);
         setCreatedId(plan.id);
-        navigate('/plans/' + plan.id);
+        showNewPlan(plan);
       })
       .catch(fail('기획'));
   };
@@ -971,10 +972,19 @@ export function App() {
               )}
 
               {tab === 'plans' &&
-                (visiblePlans.length === 0 ? (
+                (routePlanId === 'new' ? (
+                  <NewPlanChat
+                    key={selected.id}
+                    projectId={selected.id}
+                    applicationId={appActive ? selectedAppId : null}
+                    onCreated={showNewPlan}
+                    onBlank={createBlankPlan}
+                    onClose={closePlan}
+                  />
+                ) : visiblePlans.length === 0 ? (
                   <div className="empty">
                     <p>기획서가 없습니다.</p>
-                    <button className="btn btn--primary" onClick={createPlan}>
+                    <button className="btn btn--primary" onClick={newPlan}>
                       + 새 기획
                     </button>
                   </div>
@@ -986,7 +996,7 @@ export function App() {
                     onClose={closePlan}
                     onChanged={() => selectedId && loadProject(selectedId)}
                     onError={setNotice}
-                    onCreate={createPlan}
+                    onCreate={newPlan}
                     onDelete={deletePlan}
                     onOpenIssue={(id) => {
                       const issue = issues.find((i) => i.id === id);

@@ -2915,3 +2915,197 @@ code {
 .diff-del {
   background: color-mix(in srgb, var(--prio-high) 14%, transparent);
 }
+
+/* 대화로 새 기획 만들기 — 탭 아래 전체를 쓴다 (.content의 여백만큼 넓힌다) */
+.plan-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 94px);
+  margin: -20px -28px -24px;
+  padding: 20px 28px 24px;
+}
+.plan-chat--start {
+  background: radial-gradient(
+    ellipse 75% 60% at 50% 85%,
+    color-mix(in srgb, var(--accent) 22%, transparent),
+    transparent
+  );
+}
+.plan-chat .back-btn {
+  align-self: flex-start;
+}
+.plan-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.plan-chat-hero {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 6vh;
+  text-align: center;
+}
+.plan-chat-mark {
+  width: 72px;
+  height: 72px;
+  fill: var(--accent);
+  filter: drop-shadow(0 12px 18px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+.plan-chat-mark-lines {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.plan-chat-hero h2 {
+  margin: 24px 0 14px;
+  font-size: 38px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.plan-chat-hero p {
+  max-width: 460px;
+  margin: 0 0 30px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.plan-chat-blank {
+  margin-top: 16px;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+}
+.plan-chat-blank:hover {
+  background: var(--panel);
+}
+.plan-chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+  width: 100%;
+  max-width: 760px;
+  margin: 16px auto;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.chat-msg p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-msg--user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+}
+.chat-question {
+  margin-top: 14px;
+}
+.chat-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.chat-option {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+}
+.chat-option:hover:enabled {
+  border-color: var(--accent);
+}
+.chat-option[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.chat-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.plan-chat-retry {
+  align-self: flex-end;
+}
+.plan-chat-dock {
+  position: sticky;
+  bottom: -24px; /* .content의 아래 여백까지 덮는다 */
+  /* 긴 대화가 입력칸 뒤로 비치지 않게 */
+  margin: 0 -28px -24px;
+  padding: 16px 28px 24px;
+  background: linear-gradient(transparent, var(--bg) 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.plan-chat-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: 100%;
+  max-width: 760px;
+  padding: 10px 10px 10px 24px;
+  border: 1px solid var(--border);
+  border-radius: 30px;
+  background: var(--panel);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.plan-chat-form:focus-within {
+  border-color: var(--accent);
+}
+.plan-chat-form textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 40vh;
+  padding: 8px 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  field-sizing: content;
+  font: inherit;
+  font-size: 15px;
+  line-height: 24px;
+  resize: none;
+}
+.plan-chat-send {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 9px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+}
+.plan-chat-send:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.plan-chat-send svg {
+  display: block;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

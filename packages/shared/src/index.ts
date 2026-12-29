@@ -355,6 +355,27 @@ export interface CreatePlanDto {
   applicationId?: string | null;
 }
 
+/** 대화로 기획 만들기 — 되묻는 질문. options는 눌러서 고르는 답 */
+export interface PlanChatQuestion {
+  text: string;
+  options: string[];
+}
+export interface PlanChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  questions?: PlanChatQuestion[];
+}
+export interface PlanChatReply {
+  message: string;
+  questions: PlanChatQuestion[];
+  /** 기획서를 쓸 만큼 알았다 */
+  ready: boolean;
+}
+export interface WritePlanDto {
+  messages: PlanChatMessage[];
+  applicationId?: string | null;
+}
+
 export interface UpdatePlanDto {
   title?: string;
   content?: string;

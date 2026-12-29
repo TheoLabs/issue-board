@@ -8,8 +8,14 @@ import {
   Patch,
   Post,
 } from '@nestjs/common';
-import type { CreatePlanDto, UpdatePlanDto } from '@issue-board/shared';
+import type {
+  CreatePlanDto,
+  PlanChatMessage,
+  UpdatePlanDto,
+  WritePlanDto,
+} from '@issue-board/shared';
 import { PlansService } from './plans.service';
+import { PlanChatService } from './plan-chat.service';
 import { PlanSyncService } from './plan-sync.service';
 
 @Controller()
@@ -17,6 +23,7 @@ export class PlansController {
   constructor(
     private readonly plans: PlansService,
     private readonly planSync: PlanSyncService,
+    private readonly planChat: PlanChatService,
   ) {}
 
   @Get('projects/:projectId/plans')
@@ -30,6 +37,21 @@ export class PlansController {
     @Body() dto: CreatePlanDto,
   ) {
     return this.plans.create(projectId, dto);
+  }
+
+  /** 대화로 기획 만들기 — 모자란 것을 되묻는다. */
+  @Post('projects/:projectId/plan-chat')
+  chat(
+    @Param('projectId') projectId: string,
+    @Body() dto: { messages: PlanChatMessage[] },
+  ) {
+    return this.planChat.reply(projectId, dto.messages);
+  }
+
+  /** 지금까지의 대화를 기획서로 정리해 초안으로 저장한다. */
+  @Post('projects/:projectId/plan-chat/write')
+  write(@Param('projectId') projectId: string, @Body() dto: WritePlanDto) {
+    return this.planChat.write(projectId, dto);
   }
 
   @Get('plans/:id')
