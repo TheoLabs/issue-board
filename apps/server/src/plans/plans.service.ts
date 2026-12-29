@@ -123,7 +123,7 @@ export class PlansService {
             needsSync: true,
             syncReason:
               `${current.status === 'approved' ? '확정본' : '초안'} 수정 ` +
-              `(${todayInTz(DEFAULT_TZ)}) — 연결된 이슈 ${linkedIssues}개를 /ib-sync로 다시 맞춰야 합니다`,
+              `(${todayInTz(DEFAULT_TZ)}) — 연결된 이슈 ${linkedIssues}개가 기획과 어긋났을 수 있습니다`,
           }
         : {};
     const row = await this.prisma.plan
